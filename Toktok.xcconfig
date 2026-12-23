@@ -1,0 +1,6 @@
+// 톡톡 공통 빌드 설정. project.yml 의 configFiles 가 Debug/Release 양쪽에 이 파일을 쓴다.
+//
+// 서명 팀 ID 처럼 개인·기기에 묶인 값은 git 이 추적하지 않는 Local.xcconfig 에 둔다:
+//   cp Local.xcconfig.example Local.xcconfig   # 그 다음 DEVELOPMENT_TEAM 을 자기 팀 ID 로
+// Local.xcconfig 이 없으면 조용히 건너뛰고, 자동 서명이 "development team 이 없다" 며 실패한다.
+#include? "Local.xcconfig"

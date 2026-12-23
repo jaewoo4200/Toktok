@@ -1,0 +1,19 @@
+.DS_Store
+build/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+.build/
+.swiftpm/
+Packages/*/.build/
+*.swp
+build-agents/
+Packages/*/.build-*/
+# 개인 서명 설정 (Local.xcconfig.example 복사)
+Local.xcconfig
+# 공개본에 들어가면 안 되는 낱말 목록 (tools/public-export.sh 가 읽는다. 한 줄에 하나)
+Local.public-deny.txt
+# 에이전트 작업 폴더 (워크트리, 세션 설정)
+.claude/

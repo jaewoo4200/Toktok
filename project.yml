@@ -1,0 +1,103 @@
+name: Toktok
+options:
+  bundleIdPrefix: com.jaewoolee
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+# 서명 팀 ID 같은 개인 설정은 git 이 추적하지 않는 Local.xcconfig 에 둔다. Toktok.xcconfig 가 그 파일을 선택적으로 포함한다.
+configFiles:
+  Debug: Toktok.xcconfig
+  Release: Toktok.xcconfig
+packages:
+  ToktokCore:
+    path: Packages/ToktokCore
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    # Apple Development 인증서(개인 팀)로 서명한다. ad-hoc(-) 은 빌드마다 cdhash 가 바뀌어 손쉬운 사용 권한이 매번 풀린다.
+    # DEVELOPMENT_TEAM 은 Local.xcconfig 에서 온다 (Local.xcconfig.example 참고). 없으면 서명 단계에서 실패한다.
+    CODE_SIGN_IDENTITY: "Apple Development"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: NO
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+targets:
+  Toktok:
+    type: application
+    platform: macOS
+    sources:
+      - path: Toktok
+        excludes:
+          - "Resources/Info.plist"
+    dependencies:
+      - package: ToktokCore
+        product: ToktokCore
+    info:
+      path: Toktok/Resources/Info.plist
+      properties:
+        CFBundleName: Toktok
+        CFBundleDisplayName: 톡톡
+        # 버전은 아래 MARKETING_VERSION / CURRENT_PROJECT_VERSION 이 기준 (`zsh tools/install.sh --version X.Y.Z --bump` 가 고친다)
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSUIElement: true
+        LSMinimumSystemVersion: "26.0"
+        NSHumanReadableCopyright: "© 2026 jaewoo4200"
+        NSContactsUsageDescription: "연락처 검색과 전화/문자 액션에 사용합니다."
+        NSRemindersUsageDescription: "미리 알림 추가에 사용합니다."
+        NSAppleEventsUsageDescription: "다른 앱을 제어하는 액션에 사용합니다."
+        NSSupportsAutomaticTermination: false
+        NSSupportsSuddenTermination: false
+        # 워크플로 External Trigger (`toktok://runtrigger/<번들 ID>/<트리거>/?argument=…`, WorkflowURLScheme.swift).
+        # `alfred` 스킴은 등록하지 않는다 (Alfred 가 깔려 있으면 Alfred 의 URL 을 가로챈다).
+        CFBundleURLTypes:
+          - CFBundleURLName: com.jaewoolee.toktok.runtrigger
+            CFBundleURLSchemes:
+              - toktok
+    # Debug 와 Release 는 서명(위 base 의 Apple Development · Local.xcconfig 의 팀)과 번들 ID 가 같다. 그래서 /Applications 의 Release 설치본도
+    # 같은 앱으로 식별돼 손쉬운 사용 등 권한과 UserDefaults(com.jaewoolee.toktok)·~/Library/Application Support/Toktok 를 그대로 이어 쓴다.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jaewoolee.toktok
+        PRODUCT_NAME: Toktok
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: YES
+        COMBINE_HIDPI_IMAGES: YES
+        SWIFT_EMIT_LOC_STRINGS: NO
+  # 앱 어댑터 계층 테스트 (Swift Testing). Toktok.app 을 host 로 띄워 그 안에서 실행한다.
+  # ToktokCore 는 앱에 이미 링크돼 있으므로 테스트 번들에 다시 링크하지 않는다 (타입 메타데이터가 두 벌이 되지 않게).
+  ToktokTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: ToktokTests
+    dependencies:
+      - target: Toktok
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jaewoolee.toktok.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Toktok:
+    build:
+      targets:
+        Toktok: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ToktokTests
+  ToktokTests:
+    build:
+      targets:
+        ToktokTests: [test]
+    test:
+      config: Debug
+      targets:
+        - ToktokTests

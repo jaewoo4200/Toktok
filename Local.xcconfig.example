@@ -1,0 +1,9 @@
+// 개인 빌드 설정 예시. 복사해서 Local.xcconfig 으로 두고 값을 채운다 (Local.xcconfig 은 .gitignore 에 있다).
+//   cp Local.xcconfig.example Local.xcconfig
+//
+// Apple Development 인증서로 자동 서명할 팀 ID (Xcode > Settings > Accounts 에서 확인. 개인 팀은 10자리 영숫자).
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+
+// Apple ID 없이 쓰려면 tools/make-dev-cert.sh 로 자체 서명 인증서 "Toktok Dev" 를 만든 뒤 위 줄을 지우고 아래 두 줄을 켠다.
+// CODE_SIGN_STYLE = Manual
+// CODE_SIGN_IDENTITY = Toktok Dev

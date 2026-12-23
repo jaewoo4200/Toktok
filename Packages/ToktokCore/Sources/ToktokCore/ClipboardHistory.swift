@@ -1,0 +1,484 @@
+import Foundation
+
+/// 클립보드 기록 한 항목의 종류 (SPEC F-13)
+public enum ClipboardContentKind: String, Codable, Sendable, CaseIterable, Hashable {
+    case text
+    case image
+    case files
+}
+
+/// 클립보드 기록 한 항목의 요약 (값 타입). 앱의 저장소가 디스크에서 읽어 채운다.
+/// 큰 내용(전체 텍스트, 서식, 이미지 원본)은 여기 없고 저장소에서 따로 읽는다.
+public struct ClipboardEntry: Identifiable, Sendable, Hashable {
+    public var id: String
+    public var kind: ClipboardContentKind
+    /// 마지막으로 복사된 시각. 같은 내용을 다시 복사하면 갱신된다 (목록 순서와 보관 기간의 기준).
+    public var copiedAt: Date
+    /// 중복 판정용 내용 지문 (`ClipboardFingerprint`)
+    public var fingerprint: String
+    public var sourceBundleID: String?
+    /// 복사한 앱 이름 (표시용)
+    public var sourceName: String?
+    /// 복사한 앱 번들 경로 (아이콘용)
+    public var sourcePath: String?
+    /// 텍스트 앞부분 (최대 `ClipboardSearch.textLimit` 글자). 제목과 검색에 쓴다. 텍스트가 아니면 빈 문자열.
+    public var textPreview: String
+    /// 텍스트 전체 글자 수
+    public var characterCount: Int
+    /// 이미지 픽셀 크기와 저장된 PNG 크기
+    public var imageWidth: Int
+    public var imageHeight: Int
+    public var imageByteCount: Int
+    /// 파일 항목의 경로들 (복사한 순서)
+    public var filePaths: [String]
+    /// 서식 있는 텍스트(RTF)를 함께 보관하는지
+    public var hasRichText: Bool
+    /// 이미지 항목의 작은 PNG 미리보기 (아이콘용)
+    public var thumbnail: Data?
+
+    public init(
+        id: String,
+        kind: ClipboardContentKind,
+        copiedAt: Date,
+        fingerprint: String,
+        sourceBundleID: String? = nil,
+        sourceName: String? = nil,
+        sourcePath: String? = nil,
+        textPreview: String = "",
+        characterCount: Int = 0,
+        imageWidth: Int = 0,
+        imageHeight: Int = 0,
+        imageByteCount: Int = 0,
+        filePaths: [String] = [],
+        hasRichText: Bool = false,
+        thumbnail: Data? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.copiedAt = copiedAt
+        self.fingerprint = fingerprint
+        self.sourceBundleID = sourceBundleID
+        self.sourceName = sourceName
+        self.sourcePath = sourcePath
+        self.textPreview = textPreview
+        self.characterCount = characterCount
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
+        self.imageByteCount = imageByteCount
+        self.filePaths = filePaths
+        self.hasRichText = hasRichText
+        self.thumbnail = thumbnail
+    }
+
+    /// 요약(`textPreview`)이 텍스트 전체인지. 텍스트가 아니면 의미 없다.
+    ///
+    /// 요약은 두 길로 만들어진다: 저장소가 읽을 때 SQLite `substr(text, 1, textLimit)`(코드 포인트 단위),
+    /// 새로 기록할 때 Swift `prefix(textLimit)`(글자 단위). 요약의 코드 포인트 수가 한도보다 작으면 어느 길이든 자르지 않은 것이다
+    /// (글자 수 ≤ 코드 포인트 수이므로). 한도와 같으면 잘렸을 수 있어 전체가 아니라고 본다 (그때는 저장소에서 다시 읽는다).
+    /// `characterCount`(글자 수)만으로는 안 된다: 결합 문자·이모지 연결처럼 글자 하나가 코드 포인트 여럿이면 글자 수가 한도 아래여도
+    /// SQLite 요약은 잘린다. 글자 수 비교는 앞뒤가 안 맞는 값(요약보다 큰 글자 수)을 거르는 덧붙임이다.
+    public var hasFullTextPreview: Bool {
+        textPreview.unicodeScalars.count < ClipboardSearch.textLimit && characterCount <= textPreview.count
+    }
+}
+
+// MARK: - 기록 여부 판정
+
+/// 무엇을 기록할지에 대한 설정 값 (앱 설정에서 만든다)
+public struct ClipboardRecordingOptions: Sendable, Equatable {
+    public var enabledKinds: Set<ClipboardContentKind>
+    /// 비밀번호 관리자 표식(`org.nspasteboard.ConcealedType` 등)이 붙은 항목을 건너뛴다
+    public var skipsConcealed: Bool
+    /// 이 앱들에서 복사한 항목은 기록하지 않는다 (번들 ID)
+    public var excludedBundleIDs: Set<String>
+
+    public init(
+        enabledKinds: Set<ClipboardContentKind> = Set(ClipboardContentKind.allCases),
+        skipsConcealed: Bool = true,
+        excludedBundleIDs: Set<String> = Set(ClipboardPolicy.defaultExcludedBundleIDs)
+    ) {
+        self.enabledKinds = enabledKinds
+        self.skipsConcealed = skipsConcealed
+        self.excludedBundleIDs = excludedBundleIDs
+    }
+}
+
+/// 새 클립보드 내용을 기록할지, 어떤 종류로 기록할지 정한다 (SPEC F-13 민감 항목 제외).
+///
+/// 규칙 (순서대로):
+/// 0. 톡톡 자기 쓰기 표식(`selfWriteType`: 어느 톡톡 인스턴스든 톡톡이 보드에 쓴 내용)이나 임시 내용 표식(`transientTypes`: 다른 앱·톡톡이
+///    붙여넣기 직전에 잠깐 쓴 내용)이 있으면 설정과 상관없이 늘 건너뛴다.
+/// 1. `skipsConcealed` 이고 숨김 표식 타입(`concealedTypes`)이 하나라도 있으면 건너뛴다.
+/// 2. 복사한 앱이 제외 목록에 있으면 건너뛴다 (번들 ID 대소문자 무시).
+/// 3. 종류: 파일 URL 이 있으면 파일. 아니면 이미지 타입과 텍스트 타입 중 `types` 에서 먼저 나오는 쪽
+///    (보드의 첫 타입이 원본에 가장 가까운 표현이다. 브라우저의 "이미지 복사"는 이미지가, 표 셀 복사는 텍스트가 먼저 온다).
+/// 4. 그 종류가 꺼져 있으면 다른 표현으로 대신 기록하지 않고 건너뛴다.
+public enum ClipboardPolicy {
+    public enum SkipReason: String, Sendable, Equatable {
+        /// 톡톡 자기 쓰기 표식 (규칙 0)
+        case selfWrite
+        /// 임시 내용 표식 (규칙 0)
+        case transient
+        case concealed
+        case excludedApp
+        case kindDisabled
+        case unsupported
+    }
+
+    public enum Decision: Sendable, Equatable {
+        case record(ClipboardContentKind)
+        case skip(SkipReason)
+    }
+
+    /// 임시 내용 표식 (nspasteboard.org 와 앱별로 알려진 것). 붙여넣기 직전에 잠깐 쓰거나 자동으로 만든 내용이라
+    /// 사용자의 복사가 아니다. '숨김 항목 제외' 설정과 상관없이 기록하지 않는다 (규칙 0).
+    public static let transientTypes: Set<String> = [
+        "org.nspasteboard.TransientType",
+        "org.nspasteboard.AutoGeneratedType",
+        "de.petermaurer.TransientPasteboardType",
+        "Pasteboard generator type",
+    ]
+
+    /// 톡톡 자기 쓰기 표식 (빈 데이터). 톡톡이 보드에 쓰는 모든 곳(스니펫 임시 쓰기와 원래 내용 복원, 클립보드 기록 다시 쓰기,
+    /// 선택 텍스트 ⌘C 뒤 복원)이 함께 쓴다. 보드에 남는 표식이라 프로세스와 상관없다: 같은 기록 DB 를 쓰는 다른 톡톡 인스턴스
+    /// (/Applications Release 와 개발용 Debug 를 함께 띄운 경우)도 그 쓰기를 새 복사로 세지 않는다 (설정과 상관없이 늘 건너뜀, 규칙 0).
+    /// 되돌린 원래 내용은 사용자가 복사한 것이므로 다른 클립보드 앱이 버리는 임시 표식(`transientTypes`)은 붙이지 않고 이 사설 표식만 붙인다.
+    public static let selfWriteType = "com.jaewoolee.toktok.self-write"
+
+    /// 숨김 표식 (nspasteboard.org 와 앱별로 알려진 것). 비밀번호 관리자가 쓴다. '숨김 항목 제외' 설정(`skipsConcealed`)을 따른다 (규칙 1).
+    public static let concealedTypes: Set<String> = [
+        "org.nspasteboard.ConcealedType",
+        "com.agilebits.onepassword",
+        "com.typeit4me.clipping",
+    ]
+
+    /// 기본 제외 앱: 비밀번호 관리자와 키체인 (설정에서 편집)
+    public static let defaultExcludedBundleIDs: [String] = [
+        "com.apple.Passwords",
+        "com.apple.keychainaccess",
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.bitwarden.desktop",
+        "org.keepassxc.keepassxc",
+        "in.sinew.Enpass-Desktop",
+    ]
+
+    public static let fileTypes: Set<String> = ["public.file-url", "NSFilenamesPboardType"]
+    public static let imageTypes: Set<String> = [
+        "public.png", "public.tiff", "public.jpeg", "public.heic",
+        "Apple PNG pasteboard type", "NeXT TIFF v4.0 pasteboard type",
+    ]
+    public static let textTypes: Set<String> = [
+        "public.utf8-plain-text", "public.utf16-plain-text", "public.utf16-external-plain-text", "public.plain-text",
+        "NSStringPboardType", "public.rtf", "NeXT Rich Text Format v1.0 pasteboard type",
+    ]
+
+    public static func decide(types: [String], sourceBundleID: String?, options: ClipboardRecordingOptions) -> Decision {
+        if types.contains(selfWriteType) {
+            return .skip(.selfWrite)
+        }
+        if types.contains(where: transientTypes.contains) {
+            return .skip(.transient)
+        }
+        if options.skipsConcealed, types.contains(where: concealedTypes.contains) {
+            return .skip(.concealed)
+        }
+        if let sourceBundleID, isExcluded(sourceBundleID, in: options.excludedBundleIDs) {
+            return .skip(.excludedApp)
+        }
+        guard let kind = primaryKind(of: types) else { return .skip(.unsupported) }
+        return options.enabledKinds.contains(kind) ? .record(kind) : .skip(.kindDisabled)
+    }
+
+    /// 보드에 있는 타입들로 정한 기록 종류. 파일 → (이미지 | 텍스트 중 먼저 나오는 쪽). 아무것도 없으면 nil.
+    public static func primaryKind(of types: [String]) -> ClipboardContentKind? {
+        if types.contains(where: fileTypes.contains) { return .files }
+        let image = types.firstIndex(where: imageTypes.contains)
+        let text = types.firstIndex(where: textTypes.contains)
+        switch (image, text) {
+        case let (image?, text?): return image < text ? .image : .text
+        case (_?, nil): return .image
+        case (nil, _?): return .text
+        case (nil, nil): return nil
+        }
+    }
+
+    static func isExcluded(_ bundleID: String, in excluded: Set<String>) -> Bool {
+        if excluded.contains(bundleID) { return true }
+        let lowered = bundleID.lowercased()
+        return excluded.contains { $0.lowercased() == lowered }
+    }
+}
+
+// MARK: - 지문과 보관 규칙
+
+/// 중복 판정용 내용 지문. 같은 종류·같은 내용이면 같은 문자열이다.
+/// - 텍스트: 평문 기준 (서식만 다른 복사는 같은 항목으로 본다). FNV-1a 64비트 + 바이트 수.
+/// - 파일: 경로 목록(순서 포함).
+/// - 이미지: 픽셀 크기 + 호출자가 계산한 데이터 해시 (큰 데이터는 앱이 하드웨어 가속 해시로 계산한다).
+public enum ClipboardFingerprint {
+    public static func text(_ string: String) -> String {
+        "t:\(string.utf8.count):\(hex(fnv1a64(string.utf8)))"
+    }
+
+    public static func files(_ paths: [String]) -> String {
+        let joined = paths.joined(separator: "\n")
+        return "f:\(paths.count):\(hex(fnv1a64(joined.utf8)))"
+    }
+
+    public static func image(width: Int, height: Int, digest: String) -> String {
+        "i:\(width)x\(height):\(digest)"
+    }
+
+    public static func fnv1a64<Bytes: Sequence>(_ bytes: Bytes) -> UInt64 where Bytes.Element == UInt8 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in bytes {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return hash
+    }
+
+    private static func hex(_ value: UInt64) -> String {
+        let digits = String(value, radix: 16)
+        return String(repeating: "0", count: max(0, 16 - digits.count)) + digits
+    }
+}
+
+/// 중복과 보관 정리 규칙 (SPEC F-13 개수·기간 설정)
+public enum ClipboardRules {
+    /// 같은 내용의 기존 항목. 있으면 새로 넣지 않고 그 항목의 시각만 갱신한다 (연속 복사뿐 아니라 예전 항목도 맨 위로 올린다).
+    public static func duplicate(of fingerprint: String, in entries: [ClipboardEntry]) -> ClipboardEntry? {
+        entries.first { $0.fingerprint == fingerprint }
+    }
+
+    /// 지울 항목 ID: 보관 기간(`maxAge` 초)보다 오래됐거나, 최신순으로 `maxCount` 개를 넘는 것. 입력 순서는 상관없다.
+    /// `maxCount` 가 0 이하이거나 `maxAge` 가 0 이하이면 그 조건은 쓰지 않는다.
+    public static func expiredIDs(in entries: [ClipboardEntry], maxCount: Int, maxAge: TimeInterval, now: Date) -> [String] {
+        expiredIDs(in: entries, maxCount: maxCount, maxAge: { _ in maxAge }, now: now)
+    }
+
+    /// 종류(텍스트·이미지·파일)마다 보관 기간이 다른 정리. 기간이 지난 항목은 개수에 세지 않는다 (위와 같은 규칙).
+    public static func expiredIDs(
+        in entries: [ClipboardEntry], maxCount: Int, maxAge: (ClipboardContentKind) -> TimeInterval, now: Date
+    ) -> [String] {
+        let newestFirst = entries.sorted { $0.copiedAt > $1.copiedAt }
+        var expired: [String] = []
+        var kept = 0
+        for entry in newestFirst {
+            let age = maxAge(entry.kind)
+            let tooOld = age > 0 && now.timeIntervalSince(entry.copiedAt) > age
+            if tooOld || (maxCount > 0 && kept >= maxCount) {
+                expired.append(entry.id)
+            } else {
+                kept += 1
+            }
+        }
+        return expired
+    }
+
+    /// `since` 이후(그 시각 포함)에 복사한 항목 ID — 런처 `clear` 의 "최근 5분·15분 지우기". 다시 복사해 맨 위로 올라온 항목도 마지막 복사 시각으로 센다.
+    public static func idsCopied(since date: Date, in entries: [ClipboardEntry]) -> [String] {
+        entries.filter { $0.copiedAt >= date }.map(\.id)
+    }
+}
+
+// MARK: - 표시 문자열
+
+/// 결과 줄의 제목과 부제
+public enum ClipboardFormatter {
+    /// 제목 최대 글자 수 (넘으면 … 로 자른다)
+    public static let titleLimit = 120
+
+    /// 텍스트: 내용이 있는 첫 줄(연속 공백은 하나로). 이미지: "이미지 1280×720". 파일: 파일 이름, 여럿이면 "a.txt 외 2개".
+    public static func title(for entry: ClipboardEntry) -> String {
+        switch entry.kind {
+        case .text:
+            return textTitle(entry.textPreview)
+        case .image:
+            guard entry.imageWidth > 0, entry.imageHeight > 0 else { return "이미지" }
+            return "이미지 \(entry.imageWidth)×\(entry.imageHeight)"
+        case .files:
+            guard let first = entry.filePaths.first else { return "파일" }
+            let name = fileName(first)
+            return entry.filePaths.count > 1 ? "\(name) 외 \(entry.filePaths.count - 1)개" : name
+        }
+    }
+
+    static func textTitle(_ text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline)
+            .lazy
+            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .first { !$0.isEmpty }
+        guard let line else { return text.isEmpty ? "(빈 텍스트)" : "(공백)" }
+        guard line.count > titleLimit else { return line }
+        return String(line.prefix(titleLimit)) + "…"
+    }
+
+    /// "복사한 앱 · 상대 시각 · 내용 정보". 내용 정보: 텍스트 "1,234자", 이미지 "245KB", 파일 하나는 들어 있는 폴더, 여럿은 "파일 3개".
+    public static func subtitle(
+        for entry: ClipboardEntry,
+        now: Date,
+        calendar: Calendar = .current,
+        homeDirectory: String? = nil
+    ) -> String {
+        var parts: [String] = []
+        if let name = entry.sourceName, !name.isEmpty { parts.append(name) }
+        parts.append(RelativeTimeFormatter.korean(entry.copiedAt, now: now, calendar: calendar))
+        switch entry.kind {
+        case .text:
+            // 여러 줄이면 줄 수도 ("12줄 · 345자"). 요약이 잘린 긴 텍스트는 요약의 줄 수라 "이상" 을 붙인다.
+            let lines = lineCount(entry.textPreview)
+            if lines > 1 {
+                parts.append(entry.hasFullTextPreview ? "\(grouped(lines))줄" : "\(grouped(lines))줄 이상")
+            }
+            parts.append(characterCount(entry.characterCount))
+        case .image:
+            if entry.imageByteCount > 0 { parts.append(byteCount(entry.imageByteCount)) }
+        case .files:
+            if entry.filePaths.count == 1, let path = entry.filePaths.first {
+                parts.append(abbreviate(parentDirectory(path), homeDirectory: homeDirectory))
+            } else {
+                parts.append("파일 \(entry.filePaths.count)개")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// 줄 수. 끝의 빈 줄·공백은 세지 않는다 ("a\n" 은 1줄). 내용이 없으면 0.
+    /// 줄바꿈: LF, CR, CRLF(한 번), U+0085, U+2028, U+2029, 세로 탭, 폼 피드 (`Character.isNewline` 과 같은 범위).
+    public static func lineCount(_ text: String) -> Int {
+        let scalars = text.unicodeScalars
+        // 끝의 공백·줄바꿈을 뺀 범위만 센다
+        guard let last = scalars.lastIndex(where: { !$0.properties.isWhitespace }) else { return 0 }
+        var lines = 1
+        var previousWasCR = false
+        for scalar in scalars[...last] {
+            switch scalar {
+            case "\n":
+                if !previousWasCR { lines += 1 }
+                previousWasCR = false
+            case "\r":
+                lines += 1
+                previousWasCR = true
+            case "\u{85}", "\u{2028}", "\u{2029}", "\u{0B}", "\u{0C}":
+                lines += 1
+                previousWasCR = false
+            default:
+                previousWasCR = false
+            }
+        }
+        return lines
+    }
+
+    /// "1,234자"
+    public static func characterCount(_ count: Int) -> String {
+        "\(grouped(count))자"
+    }
+
+    /// "512B", "245KB", "1.2MB" (1000 단위, Finder 와 같다)
+    public static func byteCount(_ bytes: Int) -> String {
+        if bytes < 1000 { return "\(bytes)B" }
+        let kb = Double(bytes) / 1000
+        if kb < 1000 { return "\(Int(kb.rounded()))KB" }
+        let mb = kb / 1000
+        if mb < 100 { return String(format: "%.1fMB", mb) }
+        return "\(Int(mb.rounded()))MB"
+    }
+
+    static func grouped(_ value: Int) -> String {
+        let digits = String(abs(value))
+        var result = ""
+        for (offset, char) in digits.enumerated() {
+            if offset > 0, (digits.count - offset) % 3 == 0 { result.append(",") }
+            result.append(char)
+        }
+        return value < 0 ? "-" + result : result
+    }
+
+    static func fileName(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent.precomposedStringWithCanonicalMapping
+        return name.isEmpty ? path : name
+    }
+
+    static func parentDirectory(_ path: String) -> String {
+        (path as NSString).deletingLastPathComponent.precomposedStringWithCanonicalMapping
+    }
+
+    static func abbreviate(_ path: String, homeDirectory: String?) -> String {
+        guard let home = homeDirectory, !home.isEmpty else { return path }
+        if path == home { return "~" }
+        let prefix = home.hasSuffix("/") ? home : home + "/"
+        return path.hasPrefix(prefix) ? "~/" + path.dropFirst(prefix.count) : path
+    }
+}
+
+/// "방금", "3분 전", "2시간 전", "어제", "3일 전", "2주 전", "9월 3일", "2025년 9월 3일"
+public enum RelativeTimeFormatter {
+    public static func korean(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let elapsed = now.timeIntervalSince(date)
+        if elapsed < 60 { return "방금" }
+        if elapsed < 3600 { return "\(Int(elapsed / 60))분 전" }
+        if elapsed < 86_400 { return "\(Int(elapsed / 3600))시간 전" }
+        let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: date),
+            to: calendar.startOfDay(for: now)
+        ).day ?? Int(elapsed / 86_400)
+        switch days {
+        case ...1: return "어제"
+        case 2..<7: return "\(days)일 전"
+        case 7..<35: return "\(days / 7)주 전"
+        default:
+            let parts = calendar.dateComponents([.year, .month, .day], from: date)
+            let month = parts.month ?? 1
+            let day = parts.day ?? 1
+            if parts.year == calendar.component(.year, from: now) {
+                return "\(month)월 \(day)일"
+            }
+            return "\(parts.year ?? 0)년 \(month)월 \(day)일"
+        }
+    }
+}
+
+// MARK: - 검색
+
+/// `clip 검색어` 거르기. 공백으로 나눈 토큰이 모두 항목의 검색 문자열 안에 (대소문자·발음 구별 부호 무시) 들어 있으면 일치.
+/// 검색 문자열 = 텍스트 앞부분 + 파일 이름들 + 복사한 앱 이름 + 제목. 순서는 호출자가 정한다 (최신순).
+public enum ClipboardSearch {
+    /// 요약에 보관하고 검색하는 텍스트 앞부분 길이
+    public static let textLimit = 20_000
+
+    /// 정규화된 검색 문자열. 항목 내용은 바뀌지 않으므로 호출자가 ID 로 캐시해 두고 쓴다.
+    public static func searchKey(for entry: ClipboardEntry) -> String {
+        var parts: [String] = []
+        switch entry.kind {
+        case .text:
+            parts.append(String(entry.textPreview.prefix(textLimit)))
+        case .image:
+            parts.append(ClipboardFormatter.title(for: entry))
+        case .files:
+            parts += entry.filePaths.map(ClipboardFormatter.fileName)
+        }
+        if let name = entry.sourceName { parts.append(name) }
+        return FuzzyMatcher.normalize(parts.joined(separator: "\n"))
+    }
+
+    /// 질의를 정규화한 토큰들. 빈 질의는 빈 배열.
+    public static func tokens(of query: String) -> [String] {
+        FuzzyMatcher.normalize(query)
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+    }
+
+    public static func matches(tokens: [String], searchKey: String) -> Bool {
+        tokens.allSatisfy { searchKey.contains($0) }
+    }
+
+    /// 편의 함수: 거른 항목을 입력 순서대로. 빈 질의면 그대로.
+    public static func filter(_ entries: [ClipboardEntry], query: String) -> [ClipboardEntry] {
+        let tokens = tokens(of: query)
+        guard !tokens.isEmpty else { return entries }
+        return entries.filter { matches(tokens: tokens, searchKey: searchKey(for: $0)) }
+    }
+}
