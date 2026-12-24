@@ -227,7 +227,7 @@ enum DocumentPDFRenderer {
         let name = url.lastPathComponent
         let contentSize = style.contentSize
         let storage = NSTextStorage(attributedString: text)
-        fitAttachments(in: storage, maxSize: CGSize(width: contentSize.width, height: contentSize.height * 0.95))
+        prepareAttachments(in: storage, maxSize: CGSize(width: contentSize.width, height: contentSize.height * 0.95))
 
         let layoutManager = NSLayoutManager()
         layoutManager.allowsNonContiguousLayout = false
@@ -314,37 +314,51 @@ enum DocumentPDFRenderer {
         context.restoreGState()
     }
 
-    /// 본문 영역보다 큰 첨부 이미지를 비율을 지켜 줄인다. 크기를 모르는 첨부는 그대로 둔다.
-    /// - RTFD·DOCX·HTML 에서 읽은 첨부는 NSTextAttachmentCell 이 그림을 원래 크기로 그리고 bounds 를 보지 않는다.
-    ///   그래서 큰 첨부는 셀 없는 새 첨부(그림 + bounds)로 바꿔 끼운다.
+    /// 배치하기 전에 첨부를 손본다. 바꿀 것만 새 첨부(그림 + bounds)로 바꿔 끼우고, 그림을 알 수 없는 첨부는 그대로 둔다.
+    /// - 본문 영역보다 큰 그림은 비율을 지켜 줄인다. RTFD·HTML 에서 읽은 첨부는 NSTextAttachmentCell 이 그림을 원래 크기로
+    ///   그리고 bounds 를 보지 않으므로, 큰 첨부는 셀 없는 새 첨부로 바꿔야 줄어든다.
+    /// - 데이터만 든 첨부(셀도 `image` 도 없음, `NSTextAttachment(data:ofType:)`)는 크기와 상관없이 그림을 풀어 `image` 로 쥐게 한다.
+    ///   그대로 두면 AppKit 이 배치 중에 푼 그림을 자기 NSCache 에만 맡긴다. 앱이 메모리 압박 경고를 받은 뒤에 만들어진
+    ///   NSCache 는 넣은 것을 바로 버리므로, AppKit 이 이미 해제된 NSImage 에 `size` 를 보내 충돌한다.
     /// - 첨부 객체는 원본 속성 문자열과 공유되므로 고치지 않고 새로 만든다 (호출한 쪽의 문서가 바뀌지 않게).
-    private static func fitAttachments(in storage: NSTextStorage, maxSize: CGSize) {
+    static func prepareAttachments(in storage: NSTextStorage, maxSize: CGSize) {
         guard storage.length > 0 else { return }
         var replacements: [(NSRange, NSTextAttachment)] = []
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            guard let attachment = value as? NSTextAttachment else { return }
-            let cellImage = (attachment.attachmentCell as? NSTextAttachmentCell)?.image
-            var size = cellImage?.size ?? attachment.bounds.size
-            if size.width <= 0 || size.height <= 0 { size = image(of: attachment)?.size ?? .zero }
-            guard size.width > 0, size.height > 0 else { return }
-            let scale = min(1, maxSize.width / size.width, maxSize.height / size.height)
-            guard scale < 1, let image = cellImage ?? image(of: attachment) else { return }
-            let fitted = NSTextAttachment()
-            fitted.image = image
-            fitted.bounds = CGRect(x: 0, y: 0, width: (size.width * scale).rounded(.down), height: (size.height * scale).rounded(.down))
-            replacements.append((range, fitted))
+            guard let attachment = value as? NSTextAttachment,
+                  let replacement = replacement(for: attachment, maxSize: maxSize) else { return }
+            replacements.append((range, replacement))
         }
         for (range, attachment) in replacements {
             storage.addAttribute(.attachment, value: attachment, range: range)
         }
     }
 
+    /// 바꿔 끼울 첨부. 그대로 써도 되면(제 그림을 쥐고 있고 본문 영역에 들어감) nil.
+    private static func replacement(for attachment: NSTextAttachment, maxSize: CGSize) -> NSTextAttachment? {
+        let cellImage = (attachment.attachmentCell as? NSTextAttachmentCell)?.image
+        guard let image = cellImage ?? image(of: attachment) else { return nil }
+        let placed = attachment.bounds.size
+        let size = cellImage?.size ?? (placed.width > 0 && placed.height > 0 ? placed : image.size)
+        guard size.width > 0, size.height > 0 else { return nil }
+
+        let scale = min(1, maxSize.width / size.width, maxSize.height / size.height)
+        let holdsItsImage = attachment.attachmentCell != nil || attachment.image != nil
+        if scale == 1, holdsItsImage { return nil }
+
+        let replacement = NSTextAttachment()
+        replacement.image = image
+        replacement.bounds = scale == 1
+            ? CGRect(origin: attachment.bounds.origin, size: size)
+            : CGRect(x: 0, y: 0, width: (size.width * scale).rounded(.down), height: (size.height * scale).rounded(.down))
+        return replacement
+    }
+
     /// 첨부의 그림: image → 파일 내용(fileWrapper, contents) 순
     private static func image(of attachment: NSTextAttachment) -> NSImage? {
         if let image = attachment.image, image.size.width > 0 { return image }
-        if let data = attachment.fileWrapper?.regularFileContents ?? attachment.contents, let image = NSImage(data: data) {
-            return image
-        }
-        return nil
+        // 폴더 래퍼에 regularFileContents 를 물으면 예외가 난다
+        let wrapper = attachment.fileWrapper.flatMap { $0.isRegularFile ? $0 : nil }
+        return (wrapper?.regularFileContents ?? attachment.contents).flatMap(NSImage.init(data:))
     }
 }

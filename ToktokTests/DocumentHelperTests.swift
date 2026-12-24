@@ -52,6 +52,14 @@ struct DocumentHelperTests {
         return data.range(of: Data("/Subtype /Image".utf8)) != nil
     }
 
+    private func attachments(in text: NSAttributedString) -> [NSTextAttachment] {
+        var found: [NSTextAttachment] = []
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let attachment = value as? NSTextAttachment { found.append(attachment) }
+        }
+        return found
+    }
+
     // MARK: - 문서 → PDF
 
     @Test func rendersLongMixedTextOnA4WithMarginsAndPageNumbers() throws {
@@ -112,11 +120,7 @@ struct DocumentHelperTests {
         )
         try wrapper.write(to: rtfd, options: .atomic, originalContentsURL: nil)
         let loaded = try DocumentPDFRenderer.attributedString(contentsOf: rtfd)
-        var attachments: [NSTextAttachment] = []
-        loaded.enumerateAttribute(.attachment, in: NSRange(location: 0, length: loaded.length)) { value, _, _ in
-            if let attachment = value as? NSTextAttachment { attachments.append(attachment) }
-        }
-        #expect(attachments.count == 1)
+        #expect(attachments(in: loaded).count == 1)
         let bigURL = directory.appending(path: "big.pdf")
         try DocumentPDFRenderer.render(loaded, to: bigURL, title: "큰 그림")
         let document = try #require(PDFDocument(url: bigURL))
@@ -137,6 +141,31 @@ struct DocumentHelperTests {
         let rtfURL = directory.appending(path: "rtf.pdf")
         try DocumentPDFRenderer.render(try DocumentPDFRenderer.attributedString(contentsOf: rtf), to: rtfURL, title: "RTF")
         #expect(PDFDocument(url: rtfURL)?.string?.contains("큰 그림") == true)
+    }
+
+    /// 데이터만 든 첨부(셀도 image 도 없음)를 그대로 배치하면 AppKit 이 푼 그림을 NSCache 만 쥐고 있다. 앱이 메모리 압박 경고를 받은
+    /// 뒤에는 새 NSCache 가 넣은 것을 바로 버려 해제된 NSImage 를 쓰다 충돌했다. 배치 전에 그림을 직접 쥐고 있어야 한다.
+    @Test func dataOnlyAttachmentsHoldTheirImageBeforeLayout() throws {
+        let data = try pngData(width: 64, height: 48)
+        let dataOnly = NSTextAttachment(data: data, ofType: UTType.png.identifier)
+        let placed = NSTextAttachment(data: data, ofType: UTType.png.identifier)
+        placed.bounds = CGRect(x: 0, y: -4, width: 32, height: 24)
+        let holding = NSTextAttachment()
+        holding.image = try #require(NSImage(data: data))
+        let storage = NSTextStorage()
+        for attachment in [dataOnly, placed, holding] { storage.append(NSAttributedString(attachment: attachment)) }
+
+        DocumentPDFRenderer.prepareAttachments(in: storage, maxSize: CGSize(width: 400, height: 600))
+
+        let prepared = attachments(in: storage)
+        try #require(prepared.count == 3)
+        #expect(prepared.allSatisfy { $0.image != nil }, "그림을 AppKit 캐시에만 맡긴 첨부가 남았다")
+        // 크기와 자리는 그대로
+        #expect(prepared[0].bounds == CGRect(x: 0, y: 0, width: 64, height: 48))
+        #expect(prepared[1].bounds == placed.bounds)
+        // 이미 그림을 쥔 첨부는 바꾸지 않고, 바꾼 첨부의 원본도 고치지 않는다
+        #expect(prepared[2] === holding)
+        #expect(dataOnly.image == nil && dataOnly.bounds == .zero)
     }
 
     @Test func rendersHTMLTableIntoPDF() throws {
