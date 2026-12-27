@@ -131,6 +131,8 @@ final class WorkflowQueueModeTests {
         #expect(line.title == "Search rain")
         #expect(line.subtitle == "Loading...")
         #expect(line.payload[WorkflowPayload.valid] == "0", "실행 중 안내 줄은 ↩ 로 실행하지 않는다")
+        // 안내 줄은 실행보다 먼저 나온다: 시작하기 전에 끝내면 그 신호가 사라져 영원히 기다린다
+        await TestSupport.waitUntil("rain 실행") { world.runner.started == ["rain"] }
         world.runner.finish("rain", titles: ["R"])
         #expect(try #require(await probe.task?.value).map(\.title) == ["R"])
     }

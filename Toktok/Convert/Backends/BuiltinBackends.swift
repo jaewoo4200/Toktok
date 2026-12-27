@@ -64,10 +64,13 @@ final class BuiltinTextBackend: ConverterBackend {
         case (.epub, .html):
             try await runDetached { try BackendSupport.writeText(try EPUBReader.read(at: input).html, to: output) }
         case (_, .pdf):
-            // HTML·DOCX 가져오기는 메인 스레드에서만 된다. 그리기는 메인 밖에서.
-            let text = try DocumentPDFRenderer.attributedString(contentsOf: input)
-            let copy = SendableAttributedString(text)
+            // HTML·DOCX 가져오기는 메인 스레드에서만 된다. 그림 꺼내기와 그리기는 메인 밖에서.
+            let pictures = try await runDetached { DocumentPDFRenderer.preparePictures(input) }
+            let document = try DocumentPDFRenderer.load(input, pictures: pictures)
+            let copy = SendableAttributedString(document.text)
             try await runDetached { try DocumentPDFRenderer.render(copy.value, to: output, title: base) }
+            // 여러 파일을 함께 바꾸면 안내가 한데 모이고 같은 문구는 한 번만 남는다: 어느 파일인지 적는다
+            if let note = document.pictureNote { ConversionNotes.add("\(input.lastPathComponent): \(note)") }
         default:
             throw ActionError.failed("내장 변환기로 \(request.inputFormat.displayName) → \(request.target.displayName) 을(를) 할 수 없습니다")
         }

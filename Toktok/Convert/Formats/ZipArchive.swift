@@ -53,6 +53,20 @@ struct ZipWriter: Sendable {
         }
     }
 
+    /// 다른 묶음의 항목을 풀지 않고 그대로 옮긴다: 큰 부품도 메모리에 풀리지 않고, 모르는 압축 방식이나 내용이 상한 항목도 그대로다.
+    /// 폴더와, 자리를 찾을 수 없거나 암호가 걸린 항목은 건너뛴다.
+    mutating func copyEntries(of reader: ZipReader, where isIncluded: (String) -> Bool) {
+        var known = Set(entries.map(\.path))
+        let (time, date) = ZipWriter.dosDateTime(.distantPast)
+        for (index, entry) in reader.entries.enumerated() where !entry.isDirectory && isIncluded(entry.path) {
+            guard let raw = reader.rawContent(at: index), known.insert(entry.path).inserted else { continue }
+            entries.append(Entry(
+                path: entry.path, name: Data(entry.path.utf8), payload: raw.payload, method: raw.method, crc: raw.crc,
+                uncompressedSize: entry.uncompressedSize, time: time, date: date, isDirectory: false
+            ))
+        }
+    }
+
     /// 로컬 헤더 + 데이터 … + 중앙 디렉터리 + 끝 레코드(EOCD)
     func archiveData() throws -> Data {
         guard entries.count <= 0xFFFF else { throw ContainerFormatError.archiveTooLarge }
@@ -261,13 +275,7 @@ struct ZipReader: Sendable {
         guard record.method == 0 || record.method == 8 else {
             throw ContainerFormatError.unsupportedCompression(path: entry.path, method: Int(record.method))
         }
-        let bytes = ZipBytes(archive)
-        let local = record.localHeaderOffset
-        guard bytes.u32(local) == 0x0403_4B50,
-              let nameLength = bytes.u16(local + 26), let extraLength = bytes.u16(local + 28),
-              let payload = bytes.slice(local + 30 + Int(nameLength) + Int(extraLength), entry.compressedSize) else {
-            throw ContainerFormatError.corruptArchive
-        }
+        guard let payload = payload(at: index) else { throw ContainerFormatError.corruptArchive }
         let content: Data
         if record.method == 0 {
             guard entry.compressedSize == entry.uncompressedSize else { throw ContainerFormatError.corruptEntry(entry.path) }
@@ -282,6 +290,21 @@ struct ZipReader: Sendable {
         }
         guard ZipCRC32.checksum(content) == record.crc else { throw ContainerFormatError.checksumMismatch(entry.path) }
         return content
+    }
+
+    /// 풀지 않은 내용. 암호 항목이거나 자리가 틀리면 nil.
+    fileprivate func rawContent(at index: Int) -> (payload: Data, method: UInt16, crc: UInt32)? {
+        let record = records[index]
+        guard record.flags & 0x0001 == 0, let payload = payload(at: index) else { return nil }
+        return (payload, record.method, record.crc)
+    }
+
+    /// 압축된 바이트 (로컬 헤더 바로 뒤)
+    private func payload(at index: Int) -> Data? {
+        let bytes = ZipBytes(archive)
+        let local = records[index].localHeaderOffset
+        guard bytes.u32(local) == 0x0403_4B50, let nameLength = bytes.u16(local + 26), let extraLength = bytes.u16(local + 28) else { return nil }
+        return bytes.slice(local + 30 + Int(nameLength) + Int(extraLength), entries[index].compressedSize)
     }
 
     private func index(of path: String) -> Int? {

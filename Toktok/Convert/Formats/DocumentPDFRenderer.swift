@@ -6,8 +6,9 @@ import UniformTypeIdentifiers
 
 /// 문서 → PDF (내장 변환, F-31). pandoc·LibreOffice 없이 AppKit 텍스트 시스템만으로 만든다.
 ///
-/// 흐름: 문서를 `NSAttributedString` 으로 읽고(`attributedString(contentsOf:)`) → TextKit 1 로 쪽을 나눠
+/// 흐름: 문서를 `NSAttributedString` 으로 읽고(`load`) → TextKit 1 로 쪽을 나눠
 /// → 쪽마다 CGContext PDF 에 그린다(`render`). 첨부 이미지(NSTextAttachment)와 표(NSTextTable)도 그대로 그려진다.
+/// DOCX·ODT·RTF 의 그림은 AppKit 이 버리므로 `DocumentPictures` 가 따로 꺼내 제자리에 놓는다.
 ///
 /// 규칙
 /// - 읽기는 확장자로 문서 종류를 정한다 (txt/text/md → 일반 텍스트, rtf, rtfd, doc, docx, odt, html/htm/xhtml, webarchive, textClipping).
@@ -50,8 +51,6 @@ enum DocumentPDFRenderer {
     static let bodyFontSize: CGFloat = 12
     /// 쪽 번호 글꼴 크기
     static let footerFontSize: CGFloat = 8
-    /// 한 문서의 최대 쪽 수 (잘못된 입력으로 끝없이 쪽을 만들지 않게)
-    static let maximumPages = 20_000
 
     // MARK: - 읽기
 
@@ -83,30 +82,53 @@ enum DocumentPDFRenderer {
         return nil
     }
 
-    /// AppKit 이 읽을 수 있는 문서 → 속성 문자열.
-    /// - 일반 텍스트: UTF-8 이 아니면 인코딩을 추측(BOM, CP949/EUC-KR, Shift-JIS, Windows-1252 …)해 시스템 12pt 로 꾸민다.
-    /// - HTML: 글자를 먼저 문자열로 읽어(인코딩 추측) `attributedString(html:baseURL:)` 로 넘긴다. 상대 경로 이미지는 파일 옆 폴더 기준.
-    /// - RTF/RTFD/DOC/DOCX/ODT/웹 아카이브: `NSAttributedString(url:options:documentAttributes:)` 에 종류를 명시해 읽는다.
-    /// - 텍스트 클리핑: RTF 가 있으면 RTF, 없으면 HTML, 없으면 일반 텍스트.
+    /// 읽은 문서
+    struct LoadedDocument {
+        var text: NSAttributedString
+        /// 넣지 못한 그림이 있으면 사용자에게 알릴 말
+        var pictureNote: String?
+    }
+
+    /// AppKit 이 읽을 수 있는 문서 → 속성 문자열 (`load` 참고. 빠진 그림 안내는 버린다)
     @MainActor
     static func attributedString(contentsOf url: URL) throws -> NSAttributedString {
+        try load(url, pictures: preparePictures(url)).text
+    }
+
+    /// 문서 속 그림을 미리 꺼낸다. 압축과 그림을 푸는 일이라 메인 스레드 밖에서 부른다. 해당 없는 형식이면 nil.
+    static func preparePictures(_ url: URL) -> DocumentPictures.Preparation? {
+        sourceKind(for: url).flatMap { DocumentPictures.prepare(url, kind: $0) }
+    }
+
+    /// AppKit 이 읽을 수 있는 문서 → 속성 문자열과 빠진 그림 안내.
+    /// - 일반 텍스트: UTF-8 이 아니면 인코딩을 추측(BOM, CP949/EUC-KR, Shift-JIS, Windows-1252 …)해 시스템 12pt 로 꾸민다.
+    /// - HTML: 글자를 먼저 문자열로 읽어(인코딩 추측) `attributedString(html:baseURL:)` 로 넘긴다. 상대 경로 이미지는 파일 옆 폴더 기준.
+    /// - RTF/RTFD/DOC/DOCX/ODT/웹 아카이브: `NSAttributedString` 에 종류를 명시해 읽는다. `pictures`(`preparePictures` 의 결과)가 있으면
+    ///   표식을 끼운 문서를 대신 읽고 표식을 그림으로 바꾼다. 그 문서를 읽지 못하면 원래 파일을 읽는다.
+    /// - 텍스트 클리핑: RTF 가 있으면 RTF, 없으면 HTML, 없으면 일반 텍스트.
+    @MainActor
+    static func load(_ url: URL, pictures: DocumentPictures.Preparation?) throws -> LoadedDocument {
         let name = url.lastPathComponent
         guard let kind = sourceKind(for: url) else { throw DocumentFormatError.unsupportedType(name) }
         guard FileManager.default.fileExists(atPath: url.path) else { throw DocumentFormatError.unreadable(name) }
         switch kind {
         case .plainText:
-            return plainAttributedString(try readText(url))
+            return LoadedDocument(text: plainAttributedString(try readText(url)))
         case .html:
-            return try attributedString(html: try readText(url), baseURL: url.deletingLastPathComponent())
+            return LoadedDocument(text: try attributedString(html: try readText(url), baseURL: url.deletingLastPathComponent()))
         case .textClipping:
             let contents = try TextClipping.read(url)
-            if let rtf = contents.rtf, let text = NSAttributedString(rtf: rtf, documentAttributes: nil), text.length > 0 {
-                return text
+            if let rtf = contents.rtf {
+                let pictures = DocumentPictures.prepareRTF(rtf)
+                if let document = read(pictures, as: .rtf), document.text.length > 0 { return document }
+                if let text = NSAttributedString(rtf: rtf, documentAttributes: nil), text.length > 0 {
+                    return LoadedDocument(text: text, pictureNote: pictures?.noteWhenUnused)
+                }
             }
             if let html = contents.html, let text = try? attributedString(html: html, baseURL: nil), text.length > 0 {
-                return text
+                return LoadedDocument(text: text)
             }
-            if let plain = contents.plainText { return plainAttributedString(plain) }
+            if let plain = contents.plainText { return LoadedDocument(text: plainAttributedString(plain)) }
             throw DocumentFormatError.emptyClipping(name)
         case .rtf, .rtfd, .doc, .docx, .odt, .webArchive:
             let type: NSAttributedString.DocumentType
@@ -118,13 +140,24 @@ enum DocumentPDFRenderer {
             case .odt: type = .openDocument
             default: type = .webArchive
             }
+            if let document = read(pictures, as: type) { return document }
             do {
-                return try NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil)
+                let text = try NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil)
+                return LoadedDocument(text: text, pictureNote: kind == .doc ? DocumentPictures.noteForLegacyWord(url) : pictures?.noteWhenUnused)
             } catch {
                 guard FileManager.default.isReadableFile(atPath: url.path) else { throw DocumentFormatError.unreadable(name) }
                 throw DocumentFormatError.cannotParse(name)
             }
         }
+    }
+
+    /// 표식을 끼운 문서를 읽어 그림을 놓는다. 읽지 못하면 nil.
+    @MainActor
+    private static func read(_ pictures: DocumentPictures.Preparation?, as type: NSAttributedString.DocumentType) -> LoadedDocument? {
+        guard case .ready(let prepared) = pictures,
+              let text = try? NSAttributedString(data: prepared.data, options: [.documentType: type], documentAttributes: nil) else { return nil }
+        let placed = DocumentPictures.place(prepared, in: text)
+        return LoadedDocument(text: placed.text, pictureNote: DocumentPictures.note(missing: placed.missing))
     }
 
     /// HTML 문자열 → 속성 문자열. 글자는 UTF-8 로 넘기고 인코딩을 명시하므로 `<meta charset>` 보다 이 문자열이 우선한다.
@@ -216,8 +249,7 @@ enum DocumentPDFRenderer {
 
     /// 속성 문자열 → PDF 파일.
     ///
-    /// - TextKit 1: NSTextStorage + NSLayoutManager 에 본문 영역 크기의 NSTextContainer 를 하나씩 붙여
-    ///   모든 글리프가 배치될 때까지 쪽을 늘린다. 쪽 하나에 글리프가 하나도 안 들어가면(쪽보다 큰 것) 거기서 멈춘다.
+    /// - 쪽 나누기는 `DocumentPageLayout` (TextKit 1). 표의 행은 통째로 옮기고, 한 쪽보다 긴 행과 여러 행에 걸친 칸만 줄 사이에서 나눈다.
     /// - 본문 영역보다 큰 첨부 이미지는 비율을 지켜 줄인다 (쪽보다 큰 이미지는 어느 쪽에도 들어가지 못하므로).
     /// - 쪽마다 CGContext 를 뒤집어 NSGraphicsContext(flipped: true) 로 감싸고 배경(표 테두리·문단 배경) → 글리프 순으로 그린다.
     /// - 제목은 PDF 정보 사전의 Title 로, 만든 이(Creator)는 "톡톡".
@@ -227,50 +259,30 @@ enum DocumentPDFRenderer {
         let name = url.lastPathComponent
         let contentSize = style.contentSize
         let storage = NSTextStorage(attributedString: text)
-        prepareAttachments(in: storage, maxSize: CGSize(width: contentSize.width, height: contentSize.height * 0.95))
+        prepareAttachments(in: storage, maxSize: CGSize(width: contentSize.width, height: contentSize.height * LineFittingAttachment.maximumPageShare))
 
-        let layoutManager = NSLayoutManager()
-        layoutManager.allowsNonContiguousLayout = false
-        storage.addLayoutManager(layoutManager)
-        var containers: [NSTextContainer] = []
-        if storage.length > 0 {
-            while containers.count < maximumPages {
-                let container = NSTextContainer(size: contentSize)
-                container.lineFragmentPadding = 0
-                layoutManager.addTextContainer(container)
-                let range = layoutManager.glyphRange(for: container)
-                if range.length == 0 {
-                    // 쪽보다 큰 줄(또는 그림) — 더 늘려도 들어가지 않는다
-                    layoutManager.removeTextContainer(at: layoutManager.textContainers.count - 1)
-                    break
-                }
-                containers.append(container)
-                if NSMaxRange(range) >= layoutManager.numberOfGlyphs { break }
-            }
-        }
+        let layout = DocumentPageLayout(storage, contentSize: contentSize)
 
         var mediaBox = CGRect(origin: .zero, size: style.pageSize)
         let info: [CFString: Any] = [kCGPDFContextTitle: title, kCGPDFContextCreator: "톡톡"]
         guard let context = CGContext(url as CFURL, mediaBox: &mediaBox, info as CFDictionary) else {
             throw DocumentFormatError.cannotCreatePDF(name)
         }
-        let pageCount = max(1, containers.count)
+        let pageCount = max(1, layout.pages.count)
         let origin = CGPoint(x: style.margins.left, y: style.margins.top)
         let drawPages = {
             for index in 0..<pageCount {
                 autoreleasepool {
                     context.beginPDFPage(nil)
                     defer { context.endPDFPage() }
-                    guard index < containers.count else { return }
-                    let glyphRange = layoutManager.glyphRange(for: containers[index])
+                    guard index < layout.pages.count else { return }
 
                     context.saveGState()
                     context.translateBy(x: 0, y: style.pageSize.height)
                     context.scaleBy(x: 1, y: -1)
                     NSGraphicsContext.saveGraphicsState()
                     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-                    layoutManager.drawBackground(forGlyphRange: glyphRange, at: origin)
-                    layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: origin)
+                    layout.draw(layout.pages[index], at: origin, pageWidth: style.pageSize.width)
                     NSGraphicsContext.restoreGraphicsState()
                     context.restoreGState()
 
@@ -321,32 +333,69 @@ enum DocumentPDFRenderer {
     ///   그대로 두면 AppKit 이 배치 중에 푼 그림을 자기 NSCache 에만 맡긴다. 앱이 메모리 압박 경고를 받은 뒤에 만들어진
     ///   NSCache 는 넣은 것을 바로 버리므로, AppKit 이 이미 해제된 NSImage 에 `size` 를 보내 충돌한다.
     /// - 첨부 객체는 원본 속성 문자열과 공유되므로 고치지 않고 새로 만든다 (호출한 쪽의 문서가 바뀌지 않게).
+    /// - 그림이 든 문단은 줄 높이 제한을 푼다 (`makeRoom`).
     static func prepareAttachments(in storage: NSTextStorage, maxSize: CGSize) {
         guard storage.length > 0 else { return }
         var replacements: [(NSRange, NSTextAttachment)] = []
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            guard let attachment = value as? NSTextAttachment,
+            // LineFittingAttachment 는 제 그림을 쥐고 있고 스스로 줄어든다
+            guard let attachment = value as? NSTextAttachment, !(attachment is LineFittingAttachment),
                   let replacement = replacement(for: attachment, maxSize: maxSize) else { return }
             replacements.append((range, replacement))
         }
         for (range, attachment) in replacements {
             storage.addAttribute(.attachment, value: attachment, range: range)
         }
+
+        var heights: [(Int, CGFloat)] = []
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let attachment = value as? NSTextAttachment else { return }
+            heights.append((range.location, placedSize(of: attachment)?.height ?? 0))
+        }
+        for (location, height) in heights { makeRoom(for: height, at: location, in: storage) }
+    }
+
+    /// 줄 높이가 고정이거나 배수인 문단에서는 그림 줄도 그 높이가 되어, 윗글을 덮거나 쪽 밖으로 잘린다. 그림이 든 문단만 푼다.
+    private static func makeRoom(for height: CGFloat, at location: Int, in text: NSMutableAttributedString) {
+        let paragraph = (text.string as NSString).paragraphRange(for: NSRange(location: location, length: 1))
+        var changes: [(NSRange, NSParagraphStyle)] = []
+        text.enumerateAttributes(in: paragraph) { attributes, range, _ in
+            guard let style = attributes[.paragraphStyle] as? NSParagraphStyle else { return }
+            let font = attributes[.font] as? NSFont
+            let textHeight = font.map { $0.ascender - $0.descender + $0.leading } ?? 0
+            let isFixed = style.maximumLineHeight > 0 && style.maximumLineHeight < height
+            // 글자만 한 그림은 글줄과 같이 늘고 줄어도 된다
+            let isScaled = style.lineHeightMultiple > 0 && style.lineHeightMultiple != 1 && height > textHeight
+            guard isFixed || isScaled, let relaxed = style.mutableCopy() as? NSMutableParagraphStyle else { return }
+            if isFixed { relaxed.maximumLineHeight = 0 }
+            if isScaled {
+                // 글줄 사이는 배수만큼 그대로 벌린다
+                relaxed.lineSpacing += max(0, style.lineHeightMultiple - 1) * textHeight
+                relaxed.lineHeightMultiple = 0
+            }
+            changes.append((range, relaxed))
+        }
+        for (range, style) in changes { text.addAttribute(.paragraphStyle, value: style, range: range) }
+    }
+
+    /// 첨부가 그려지는 크기. 셀이 있으면 `bounds` 가 아니라 셀의 그림 크기로 그린다.
+    private static func placedSize(of attachment: NSTextAttachment) -> CGSize? {
+        if let image = (attachment.attachmentCell as? NSTextAttachmentCell)?.image { return image.size }
+        let placed = attachment.bounds.size
+        return placed.width > 0 && placed.height > 0 ? placed : image(of: attachment)?.size
     }
 
     /// 바꿔 끼울 첨부. 그대로 써도 되면(제 그림을 쥐고 있고 본문 영역에 들어감) nil.
     private static func replacement(for attachment: NSTextAttachment, maxSize: CGSize) -> NSTextAttachment? {
         let cellImage = (attachment.attachmentCell as? NSTextAttachmentCell)?.image
-        guard let image = cellImage ?? image(of: attachment) else { return nil }
-        let placed = attachment.bounds.size
-        let size = cellImage?.size ?? (placed.width > 0 && placed.height > 0 ? placed : image.size)
+        guard let image = cellImage ?? image(of: attachment), let size = placedSize(of: attachment) else { return nil }
         guard size.width > 0, size.height > 0 else { return nil }
 
         let scale = min(1, maxSize.width / size.width, maxSize.height / size.height)
         let holdsItsImage = attachment.attachmentCell != nil || attachment.image != nil
         if scale == 1, holdsItsImage { return nil }
 
-        let replacement = NSTextAttachment()
+        let replacement = LineFittingAttachment()
         replacement.image = image
         replacement.bounds = scale == 1
             ? CGRect(origin: attachment.bounds.origin, size: size)
@@ -360,5 +409,38 @@ enum DocumentPDFRenderer {
         // 폴더 래퍼에 regularFileContents 를 물으면 예외가 난다
         let wrapper = attachment.fileWrapper.flatMap { $0.isRegularFile ? $0 : nil }
         return (wrapper?.regularFileContents ?? attachment.contents).flatMap(NSImage.init(data:))
+    }
+}
+
+/// 줄에 들어갈 너비와 쪽에 들어갈 높이까지만 커지는 그림 첨부. 표 칸 안에서는 칸 너비가 그 줄의 너비라, 칸보다 넓은 그림이 쪽 밖으로 나가지 않는다.
+final class LineFittingAttachment: NSTextAttachment {
+    /// 줄이 이보다 좁으면 (잘못된 표 너비) 더 줄이지 않는다
+    private static let minimumWidth: CGFloat = 12
+    /// 쪽 높이에서 그림이 차지할 수 있는 몫. 나머지는 같은 줄의 글자와 표 테두리의 자리다.
+    static let maximumPageShare: CGFloat = 0.95
+
+    /// 있으면 `bounds` 의 너비 대신 줄 너비 × 이 비율로 그린다 (비율은 `bounds` 대로)
+    var relativeWidth: Double?
+
+    override func attachmentBounds(
+        for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect, glyphPosition position: CGPoint, characterIndex charIndex: Int
+    ) -> CGRect {
+        guard bounds.width > 0, bounds.height > 0 else { return bounds }
+        let available = max(Self.minimumWidth, lineFrag.width - indents(of: textContainer, at: charIndex, lineWidth: lineFrag.width))
+        let width = relativeWidth.map { available * $0 } ?? min(bounds.width, available)
+        let tallest = (textContainer as? LongTextContainer).map { $0.pageHeight * Self.maximumPageShare } ?? .greatestFiniteMagnitude
+        let scale = min(width / bounds.width, tallest / bounds.height)
+        return scale == 1 ? bounds : CGRect(origin: bounds.origin, size: CGSize(width: bounds.width * scale, height: bounds.height * scale))
+    }
+
+    /// 문단 들여쓰기가 줄에서 가져가는 너비. `lineFrag` 는 들여쓰기를 빼지 않은 너비로 온다.
+    private func indents(of textContainer: NSTextContainer?, at index: Int, lineWidth: CGFloat) -> CGFloat {
+        guard let storage = textContainer?.layoutManager?.textStorage, index < storage.length,
+              let style = storage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle else { return 0 }
+        let isFirst = (storage.string as NSString).paragraphRange(for: NSRange(location: index, length: 0)).location == index
+        let leading = isFirst ? style.firstLineHeadIndent : max(style.firstLineHeadIndent, style.headIndent)
+        // 양수는 왼쪽부터 잰 끝 자리, 음수는 오른쪽에서 뺀 길이
+        let trailing = style.tailIndent > 0 ? lineWidth - style.tailIndent : -style.tailIndent
+        return max(0, leading) + max(0, trailing)
     }
 }
