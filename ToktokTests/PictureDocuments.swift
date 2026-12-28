@@ -60,9 +60,9 @@ extension PictureDocumentTesting {
 
     func words(_ text: String) -> String { "<w:r><w:t xml:space=\"preserve\">\(text)</w:t></w:r>" }
 
-    /// `media`: 관계 ID → 그림 (파일 이름은 ID.bin). `external`: 관계 ID → 문서 밖 주소
+    /// `media`: 관계 ID → 그림 (파일 이름은 ID.bin). `external`: 관계 ID → 문서 밖 주소. `styles`: 스타일 부품의 내용
     func docx(
-        _ body: String, media: [String: Data], external: [String: String] = [:], extraPart: Data? = nil,
+        _ body: String, media: [String: Data] = [:], external: [String: String] = [:], styles: String? = nil, extraPart: Data? = nil,
         encoding: String.Encoding = .utf8, in directory: URL
     ) throws -> URL {
         let namespaces = [
@@ -77,9 +77,14 @@ extension PictureDocumentTesting {
         for (id, target) in external {
             relationships += "<Relationship Id=\"\(id)\" Type=\"\(OOXMLPackage.relationshipNamespace)/image\" Target=\"\(target)\" TargetMode=\"External\"/>"
         }
+        let stylesType = styles == nil ? "" : "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
         var zip = ZipWriter()
+        if let styles {
+            relationships += "<Relationship Id=\"styles\" Type=\"\(OOXMLPackage.relationshipNamespace)/styles\" Target=\"styles.xml\"/>"
+            zip.addFile("word/styles.xml", data: Data("<w:styles \(namespaces)>\(styles)</w:styles>".utf8))
+        }
         zip.addFile("[Content_Types].xml", data: Data("""
-        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>\(stylesType)</Types>
         """.utf8))
         zip.addFile("_rels/.rels", data: OOXMLPackage.relationshipsXML([
             .init(id: "rId1", type: OOXMLPackage.officeDocumentType, target: "word/document.xml"),
@@ -112,6 +117,21 @@ extension PictureDocumentTesting {
         for (name, data) in media { zip.addFile("Pictures/\(name)", data: data) }
         let url = directory.appending(path: "문서.odt")
         try zip.archiveData().write(to: url)
+        return url
+    }
+
+    /// 그림 하나가 든 웹 아카이브
+    func webArchive(_ body: String, picture: Data, extra: [(address: String, type: String, data: Data)] = [], in directory: URL) throws -> URL {
+        func resource(_ data: Data, _ type: String, _ address: String) -> [String: Any] {
+            ["WebResourceData": data, "WebResourceMIMEType": type, "WebResourceURL": address, "WebResourceTextEncodingName": "UTF-8", "WebResourceFrameName": ""]
+        }
+        let page = Data("<html><head><meta charset=\"utf-8\"><title>회의록</title></head><body>\(body)</body></html>".utf8)
+        let archive: [String: Any] = [
+            "WebMainResource": resource(page, "text/html", "http://localhost/page.html"),
+            "WebSubresources": [resource(picture, "image/png", "http://localhost/a.png")] + extra.map { resource($0.data, $0.type, $0.address) },
+        ]
+        let url = directory.appending(path: "쪽.webarchive")
+        try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0).write(to: url)
         return url
     }
 

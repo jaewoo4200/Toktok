@@ -292,6 +292,14 @@ struct ZipReader: Sendable {
         return content
     }
 
+    /// 부품 하나만 바꾼 묶음. 나머지는 풀지 않고 옮긴다 (`copyEntries`).
+    func archiveData(replacing part: String, with data: Data, omitting isOmitted: (String) -> Bool = { _ in false }) throws -> Data {
+        var writer = ZipWriter()
+        writer.copyEntries(of: self) { !isOmitted($0) && $0.lowercased() != part.lowercased() }
+        writer.addFile(part, data: data, compress: false)
+        return try writer.archiveData()
+    }
+
     /// 풀지 않은 내용. 암호 항목이거나 자리가 틀리면 nil.
     fileprivate func rawContent(at index: Int) -> (payload: Data, method: UInt16, crc: UInt32)? {
         let record = records[index]

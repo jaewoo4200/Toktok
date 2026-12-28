@@ -14,6 +14,11 @@ public enum WordPictureMarkup {
         return parser.run()
     }
 
+    /// 켜고 끄는 값(ST_OnOff). 값을 적지 않은 요소는 켠 것이다.
+    static func isOn(_ value: String) -> Bool {
+        !["0", "false", "off"].contains(value.lowercased())
+    }
+
     /// 크기와 방향
     private struct Shape {
         var width: Double?
@@ -369,10 +374,6 @@ public enum WordPictureMarkup {
             let values = keys.map { attributes[$0].flatMap(parse) ?? 0 }
             let insets = PictureInsets(left: values[0], top: values[1], right: values[2], bottom: values[3])
             return insets.isZero ? .none : .fraction(insets)
-        }
-
-        private func isOn(_ value: String) -> Bool {
-            !["0", "false", "off"].contains(value.lowercased())
         }
 
         /// EMU (1pt = 12,700) → 포인트

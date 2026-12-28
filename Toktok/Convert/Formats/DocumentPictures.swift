@@ -18,6 +18,8 @@ enum DocumentPictures {
     /// `prepare` 의 결과. 그림이 없는 문서는 nil 이다.
     enum Preparation: Sendable {
         case ready(Prepared)
+        /// 웹 아카이브에 든 것. 그림은 AppKit 이 읽으므로 꺼내지 않고, 아카이브 밖의 것을 가려내는 데만 쓴다.
+        case archive(WebArchiveContents)
         /// 그림이 있는지 확인하지 못했다. 글은 원래 파일에서 읽는다 (그림 때문에 글까지 잃지 않게).
         case failed
 
@@ -25,6 +27,7 @@ enum DocumentPictures {
         var noteWhenUnused: String? {
             switch self {
             case .ready(let prepared): return note(missing: prepared.pictures.count)
+            case .archive: return nil
             case .failed: return "문서 속 그림을 확인하지 못해 빠졌을 수 있습니다"
             }
         }
@@ -68,6 +71,7 @@ enum DocumentPictures {
             case .docx: return try prepareWord(try ZipReader(url: url)).map(Preparation.ready)
             case .odt: return try prepareOpenDocument(try ZipReader(url: url)).map(Preparation.ready)
             case .rtf: return prepareRTF(try Data(contentsOf: url, options: .mappedIfSafe))
+            case .webArchive: return .archive(try WebArchiveContents(url))
             default: return nil
             }
         } catch {
@@ -121,10 +125,8 @@ enum DocumentPictures {
             return references.lazy.compactMap(path).compactMap(content).first.map { Self.picture(picture, content: $0) }
         }
 
-        var writer = ZipWriter()
-        writer.copyEntries(of: zip) { !isPictureFile($0) && $0.lowercased() != part.lowercased() }
-        writer.addFile(part, data: markup.data, compress: false)
-        return Prepared(data: try writer.archiveData(), fileExtension: fileExtension, marker: markup.marker, pictures: pictures)
+        let data = try zip.archiveData(replacing: part, with: markup.data, omitting: isPictureFile)
+        return Prepared(data: data, fileExtension: fileExtension, marker: markup.marker, pictures: pictures)
     }
 
     private static func isPictureFile(_ path: String) -> Bool {

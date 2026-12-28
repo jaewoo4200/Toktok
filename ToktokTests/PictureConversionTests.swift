@@ -237,21 +237,6 @@ struct PictureConversionTests: PictureDocumentTesting {
 
     // MARK: - 첨부로 든 그림
 
-    /// 그림 하나가 든 웹 아카이브
-    private func webArchive(_ body: String, picture: Data, extra: [(address: String, type: String, data: Data)] = [], in directory: URL) throws -> URL {
-        func resource(_ data: Data, _ type: String, _ address: String) -> [String: Any] {
-            ["WebResourceData": data, "WebResourceMIMEType": type, "WebResourceURL": address, "WebResourceTextEncodingName": "UTF-8", "WebResourceFrameName": ""]
-        }
-        let page = Data("<html><head><meta charset=\"utf-8\"><title>회의록</title></head><body>\(body)</body></html>".utf8)
-        let archive: [String: Any] = [
-            "WebMainResource": resource(page, "text/html", "http://localhost/page.html"),
-            "WebSubresources": [resource(picture, "image/png", "http://localhost/a.png")] + extra.map { resource($0.data, $0.type, $0.address) },
-        ]
-        let url = directory.appending(path: "쪽.webarchive")
-        try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0).write(to: url)
-        return url
-    }
-
     @Test func webArchivesKeepTheirStructure() async throws {
         try await withFolder { directory in
             let body = "<h1>제목</h1><figure><img src=\"a.png\"><figcaption>설명</figcaption></figure><blockquote>인용</blockquote>"

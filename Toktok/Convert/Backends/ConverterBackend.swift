@@ -25,7 +25,7 @@ struct ConverterStatus: Equatable {
 
 /// 변환 한 단계의 요청. 경로 하나의 여러 단계는 FormatConvertAction 이 차례로 만든다.
 struct ConversionRequest {
-    let input: URL
+    var input: URL
     let inputFormat: FileFormat
     let target: FileFormat
     /// 한 파일 결과를 쓸 경로 (아직 없다, 확장자는 대상 형식)

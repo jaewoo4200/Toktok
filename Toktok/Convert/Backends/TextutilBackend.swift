@@ -5,6 +5,7 @@ import ToktokCore
 ///
 /// textutil 은 문서 속 그림을 흔적 없이 버린다. DOCX·ODT·RTF·RTFD·웹 아카이브에 그림이 있으면 그 자리에 표식을 끼운 문서를 대신 바꾸고,
 /// 결과의 표식을 그림으로 바꾼다 (`DocumentPictures`). 그러다 실패하면 원래 문서를 그림 없이 바꾸고 알린다.
+/// LibreOffice 가 저장한 DOCX 는 문단 방향을 잘못 읽으므로 그보다 먼저 고친 사본을 만든다 (`WordDirectionFix`).
 @MainActor
 final class TextutilBackend: ConverterBackend {
     let kind = ConverterKind.textutil
@@ -16,6 +17,7 @@ final class TextutilBackend: ConverterBackend {
     func convert(_ request: ConversionRequest) async throws -> [URL] {
         let work = try BackendSupport.makeWorkDirectory("textutil")
         defer { BackendSupport.removeWorkDirectory(work) }
+        let request = try await request.correctingWordDirection(in: work)
         // 텍스트에 그림이 없는 것은 당연하므로 알리지 않는다
         let pictures = request.target == .txt ? nil : try await Self.pictures(in: request)
         let note = try await convert(request, pictures: pictures, work: work)

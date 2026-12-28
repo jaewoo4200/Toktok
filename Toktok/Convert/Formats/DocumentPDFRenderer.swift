@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// 흐름: 문서를 `NSAttributedString` 으로 읽고(`load`) → TextKit 1 로 쪽을 나눠
 /// → 쪽마다 CGContext PDF 에 그린다(`render`). 첨부 이미지(NSTextAttachment)와 표(NSTextTable)도 그대로 그려진다.
 /// DOCX·ODT·RTF 의 그림은 AppKit 이 버리므로 `DocumentPictures` 가 따로 꺼내 제자리에 놓는다.
+/// 웹 아카이브는 아카이브에 든 것만 쓴다: 받은 아카이브가 가리키는 이 Mac 의 파일이나 원격 그림은 싣지 않는다 (`WebArchiveLoader`).
 ///
 /// 규칙
 /// - 읽기는 확장자로 문서 종류를 정한다 (txt/text/md → 일반 텍스트, rtf, rtfd, doc, docx, odt, html/htm/xhtml, webarchive, textClipping).
@@ -95,7 +96,7 @@ enum DocumentPDFRenderer {
         try load(url, pictures: preparePictures(url)).text
     }
 
-    /// 문서 속 그림을 미리 꺼낸다. 압축과 그림을 푸는 일이라 메인 스레드 밖에서 부른다. 해당 없는 형식이면 nil.
+    /// 문서 속 그림을 미리 꺼낸다 (웹 아카이브는 든 것의 목록). 압축과 그림을 푸는 일이라 메인 스레드 밖에서 부른다. 해당 없는 형식이면 nil.
     static func preparePictures(_ url: URL) -> DocumentPictures.Preparation? {
         sourceKind(for: url).flatMap { DocumentPictures.prepare(url, kind: $0) }
     }
@@ -142,6 +143,7 @@ enum DocumentPDFRenderer {
             }
             if let document = read(pictures, as: type) { return document }
             do {
+                if kind == .webArchive { return try webArchive(url, pictures: pictures) }
                 let text = try NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil)
                 return LoadedDocument(text: text, pictureNote: kind == .doc ? DocumentPictures.noteForLegacyWord(url) : pictures?.noteWhenUnused)
             } catch {
@@ -158,6 +160,18 @@ enum DocumentPDFRenderer {
               let text = try? NSAttributedString(data: prepared.data, options: [.documentType: type], documentAttributes: nil) else { return nil }
         let placed = DocumentPictures.place(prepared, in: text)
         return LoadedDocument(text: placed.text, pictureNote: DocumentPictures.note(missing: placed.missing))
+    }
+
+    /// 웹 아카이브를 읽는다. 아카이브 밖을 가리키는 그림은 빼고 센다. `pictures` 에 목록이 없으면 여기서 읽는다.
+    @MainActor
+    private static func webArchive(_ url: URL, pictures: DocumentPictures.Preparation?) throws -> LoadedDocument {
+        let contents = if case .archive(let prepared) = pictures { prepared } else { try WebArchiveContents(url) }
+        let loader = WebArchiveLoader(contents)
+        let text = NSMutableAttributedString(attributedString: try NSAttributedString(
+            url: url, options: [.documentType: NSAttributedString.DocumentType.webArchive, .webResourceLoadDelegate: loader], documentAttributes: nil
+        ))
+        let missing = loader.removeOutsideAttachments(from: text)
+        return LoadedDocument(text: text, pictureNote: DocumentPictures.note(missing: missing))
     }
 
     /// HTML 문자열 → 속성 문자열. 글자는 UTF-8 로 넘기고 인코딩을 명시하므로 `<meta charset>` 보다 이 문자열이 우선한다.
