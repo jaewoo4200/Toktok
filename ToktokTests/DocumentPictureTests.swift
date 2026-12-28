@@ -8,171 +8,9 @@ import UniformTypeIdentifiers
 @testable import Toktok
 
 /// 내장 렌더러가 DOCX·ODT·RTF 의 그림을 제자리에 넣는지. 견본 문서와 그림은 모두 여기서 임시 폴더에 만든다.
-/// 그림은 색으로 구별한다: PDF 를 다시 그려 어느 색이 어디에 얼마나 크게 있는지 잰다.
 @Suite("문서 속 그림 → PDF")
 @MainActor
-struct DocumentPictureTests {
-    private enum Paint: CaseIterable {
-        case red, green, blue
-        var rgb: (UInt8, UInt8, UInt8) {
-            switch self {
-            case .red: return (220, 20, 20)
-            case .green: return (20, 170, 20)
-            case .blue: return (20, 20, 220)
-            }
-        }
-    }
-
-    // MARK: - 견본
-
-    private func withDirectory<T>(_ body: (URL) throws -> T) throws -> T {
-        let directory = try TestSupport.makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        return try body(directory)
-    }
-
-    /// 칸마다 한 색인 그림 (`rows` 는 위에서부터)
-    private func image(_ rows: [[Paint]], cell: Int = 20, type: UTType = .png) throws -> Data {
-        let width = rows[0].count * cell, height = rows.count * cell
-        let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        for (y, row) in rows.enumerated() {
-            for (x, paint) in row.enumerated() {
-                let (r, g, b) = paint.rgb
-                context.setFillColor(CGColor(srgbRed: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255, alpha: 1))
-                context.fill(CGRect(x: x * cell, y: height - (y + 1) * cell, width: cell, height: cell))
-            }
-        }
-        let data = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try #require(context.makeImage()), [kCGImageDestinationLossyCompressionQuality: 1] as CFDictionary)
-        #expect(CGImageDestinationFinalize(destination))
-        return data as Data
-    }
-
-    private func drawing(_ id: String, _ width: Int, _ height: Int, crop: String = "", rotation: Int = 0, flip: String = "") -> String {
-        "<w:r><w:drawing><wp:inline><wp:extent cx=\"\(width * 12_700)\" cy=\"\(height * 12_700)\"/><a:graphic><a:graphicData><pic:pic><pic:blipFill>"
-            + "<a:blip r:embed=\"\(id)\"/>\(crop)</pic:blipFill><pic:spPr><a:xfrm rot=\"\(rotation * 60_000)\" \(flip)/></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
-    }
-
-    private func words(_ text: String) -> String { "<w:r><w:t xml:space=\"preserve\">\(text)</w:t></w:r>" }
-
-    /// `media`: 관계 ID → 그림 (파일 이름은 ID.bin). `external`: 관계 ID → 문서 밖 주소
-    private func docx(
-        _ body: String, media: [String: Data], external: [String: String] = [:], extraPart: Data? = nil,
-        encoding: String.Encoding = .utf8, in directory: URL
-    ) throws -> URL {
-        let namespaces = [
-            "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-            "r": OOXMLPackage.relationshipNamespace,
-            "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
-            "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
-            "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
-        ].map { "xmlns:\($0.key)=\"\($0.value)\"" }.joined(separator: " ")
-        var relationships = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-        for id in media.keys { relationships += "<Relationship Id=\"\(id)\" Type=\"\(OOXMLPackage.relationshipNamespace)/image\" Target=\"media/\(id).bin\"/>" }
-        for (id, target) in external {
-            relationships += "<Relationship Id=\"\(id)\" Type=\"\(OOXMLPackage.relationshipNamespace)/image\" Target=\"\(target)\" TargetMode=\"External\"/>"
-        }
-        var zip = ZipWriter()
-        zip.addFile("[Content_Types].xml", data: Data("""
-        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>
-        """.utf8))
-        zip.addFile("_rels/.rels", data: OOXMLPackage.relationshipsXML([
-            .init(id: "rId1", type: OOXMLPackage.officeDocumentType, target: "word/document.xml"),
-        ]))
-        let declaration = "<?xml version=\"1.0\" encoding=\"\(encoding == .utf16 ? "UTF-16" : "UTF-8")\" standalone=\"yes\"?>"
-        zip.addFile("word/document.xml", data: try #require(
-            "\(declaration)<w:document \(namespaces)><w:body>\(body)</w:body></w:document>".data(using: encoding)
-        ))
-        zip.addFile("word/_rels/document.xml.rels", data: Data((relationships + "</Relationships>").utf8))
-        for (id, data) in media { zip.addFile("word/media/\(id).bin", data: data) }
-        if let extraPart { zip.addFile("docProps/extra.bin", data: extraPart, compress: false) }
-        let url = directory.appending(path: "문서.docx")
-        try zip.archiveData().write(to: url)
-        return url
-    }
-
-    private func odt(_ body: String, styles: String = "", media: [String: Data], in directory: URL) throws -> URL {
-        let namespaces = [
-            "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0", "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
-            "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0", "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
-            "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0", "xlink": "http://www.w3.org/1999/xlink",
-            "style": "urn:oasis:names:tc:opendocument:xmlns:style:1.0", "fo": "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0",
-        ].map { "xmlns:\($0.key)=\"\($0.value)\"" }.joined(separator: " ")
-        var zip = ZipWriter()
-        zip.addFile("mimetype", data: Data("application/vnd.oasis.opendocument.text".utf8), compress: false)
-        zip.addFile("META-INF/manifest.xml", data: Data("""
-        <manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>
-        """.utf8))
-        zip.addFile("content.xml", data: Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content \(namespaces) office:version=\"1.2\"><office:automatic-styles>\(styles)</office:automatic-styles><office:body><office:text>\(body)</office:text></office:body></office:document-content>".utf8))
-        for (name, data) in media { zip.addFile("Pictures/\(name)", data: data) }
-        let url = directory.appending(path: "문서.odt")
-        try zip.archiveData().write(to: url)
-        return url
-    }
-
-    private nonisolated func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
-
-    // MARK: - 재기
-
-    /// PDF 한 쪽에서 색마다 차지하는 자리 (포인트, 왼쪽 위 원점)
-    private func paints(in url: URL, page index: Int = 0) throws -> [Paint: CGRect] {
-        let page = try #require(PDFDocument(url: url)?.page(at: index))
-        let bounds = page.bounds(for: .mediaBox)
-        let width = Int(bounds.width), height = Int(bounds.height)
-        var pixels = [UInt8](repeating: 255, count: width * height * 4)
-        try pixels.withUnsafeMutableBytes { buffer in
-            let context = try #require(CGContext(
-                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            ))
-            context.setFillColor(.white)
-            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            page.draw(with: .mediaBox, to: context)
-        }
-        var found: [Paint: CGRect] = [:]
-        for y in 0..<height {
-            for x in 0..<width {
-                let offset = (y * width + x) * 4
-                for paint in Paint.allCases {
-                    let (r, g, b) = paint.rgb
-                    guard abs(Int(pixels[offset]) - Int(r)) < 30, abs(Int(pixels[offset + 1]) - Int(g)) < 30,
-                          abs(Int(pixels[offset + 2]) - Int(b)) < 30 else { continue }
-                    found[paint] = (found[paint] ?? CGRect(x: x, y: y, width: 1, height: 1)).union(CGRect(x: x, y: y, width: 1, height: 1))
-                }
-            }
-        }
-        return found
-    }
-
-    private func isClose(_ rect: CGRect?, width: Double, height: Double) -> Bool {
-        guard let rect else { return false }
-        return abs(rect.width - width) <= 2 && abs(rect.height - height) <= 2
-    }
-
-    private func render(_ url: URL) throws -> (text: String, note: String?, paints: [Paint: CGRect], pdf: Data) {
-        let document = try DocumentPDFRenderer.load(url, pictures: DocumentPDFRenderer.preparePictures(url))
-        let output = url.deletingPathExtension().appendingPathExtension("pdf")
-        try DocumentPDFRenderer.render(document.text, to: output, title: "그림")
-        return (document.text.string, document.pictureNote, try paints(in: output), try Data(contentsOf: output))
-    }
-
-    /// 빨강(120×80, 글 사이) → 초록(60×40, 표 칸) → 파랑(90×30, 끝)
-    private func expectThreePictures(_ result: (text: String, note: String?, paints: [Paint: CGRect], pdf: Data), sourceLocation: SourceLocation = #_sourceLocation) throws {
-        #expect(result.note == nil, sourceLocation: sourceLocation)
-        #expect(result.text.contains("앞\u{FFFC}뒤"), "그림이 글 사이 제자리에 있다", sourceLocation: sourceLocation)
-        #expect(result.text.filter { $0 == "\u{FFFC}" }.count == 3, sourceLocation: sourceLocation)
-        #expect(!result.text.contains("TKPIC"), "표식이 남지 않는다", sourceLocation: sourceLocation)
-        #expect(isClose(result.paints[.red], width: 120, height: 80), "\(result.paints)", sourceLocation: sourceLocation)
-        #expect(isClose(result.paints[.green], width: 60, height: 40), "\(result.paints)", sourceLocation: sourceLocation)
-        #expect(isClose(result.paints[.blue], width: 90, height: 30), "\(result.paints)", sourceLocation: sourceLocation)
-        let red = try #require(result.paints[.red]), green = try #require(result.paints[.green]), blue = try #require(result.paints[.blue])
-        #expect(red.maxY <= green.minY && green.maxY <= blue.minY, "문서 순서대로 놓인다", sourceLocation: sourceLocation)
-    }
-
+struct DocumentPictureTests: PictureDocumentTesting {
     // MARK: - 형식마다
 
     @Test func wordPicturesStayInPlace() throws {
@@ -255,7 +93,7 @@ struct DocumentPictureTests {
     @Test func sidewaysCropsAndFlipsKeepTheirDirection() throws {
         try withDirectory { directory in
             let media = ["p": try image([[.red, .green, .blue]])]
-            @MainActor func paints(_ crop: String, _ width: Int, _ height: Int, rotation: Int = 0, flip: String = "") throws -> [Paint: CGRect] {
+            @MainActor func paints(_ crop: String, _ width: Int, _ height: Int, rotation: Int = 0, flip: String = "") throws -> [PicturePaint: CGRect] {
                 let body = drawing("p", width, height, crop: "<a:srcRect \(crop)/>", rotation: rotation, flip: flip)
                 return try render(try docx("<w:p>\(body)</w:p>", media: media, in: directory)).paints
             }
@@ -355,7 +193,7 @@ struct DocumentPictureTests {
                 let pdf = try #require(PDFDocument(url: output))
                 #expect(pdf.string?.contains(ending) == true && pdf.string?.contains("표 뒤") == true, "\(pdf.string ?? "")")
                 let pages = try (0..<pdf.pageCount).map { try paints(in: output, page: $0) }
-                for paint in Paint.allCases {
+                for paint in PicturePaint.allCases {
                     #expect(pages.filter { isClose($0[paint], width: 300, height: 280) }.count == 1, "\(paint) 그림이 온전히 한 번: \(pages)")
                 }
             }

@@ -89,6 +89,7 @@ public enum OpenDocumentPictureMarkup {
                 height: frame.attributes["height"].flatMap(PictureLength.points),
                 // 글상자 안의 비율은 본문이 아니라 글상자 너비의 것이다 (LibreOffice 는 캡션 달린 그림을 100% 로 적는다)
                 relativeWidth: path.contains { $0.name == "text-box" } ? nil : frame.attributes["rel-width"].flatMap(Self.fraction),
+                isInTableCell: path.contains { $0.name == "table-cell" },
                 crop: style.clip.map(PictureCrop.points) ?? .none,
                 quarterTurns: frame.attributes["transform"].map(Self.rotation) ?? 0,
                 flipsHorizontally: style.mirror.contains("horizontal"), flipsVertically: style.mirror.contains("vertical")

@@ -50,6 +50,7 @@ public enum RTFPictureMarkup {
     private static let pictureDestinations: Set<String> = ["shppict", "shpinst", "do"]
     private static let skippedDestinations: Set<String> = [
         "nonshppict", "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "footnote", "background",
+        "info",
     ]
 
     private struct Parser {

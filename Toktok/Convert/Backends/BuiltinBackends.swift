@@ -61,6 +61,7 @@ final class BuiltinTextBackend: ConverterBackend {
                 let data = try EPUBWriter.data(title: base, author: nil, language: language, chapters: chapters)
                 try data.write(to: output)
             }
+            if let note = try await runDetached({ DocumentPictures.noteForWebPage(input) }) { ConversionNotes.add("\(base): \(note)") }
         case (.epub, .html):
             try await runDetached { try BackendSupport.writeText(try EPUBReader.read(at: input).html, to: output) }
         case (_, .pdf):

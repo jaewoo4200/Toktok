@@ -161,7 +161,8 @@ final class FormatConvertAction: ConversionAction {
                 baseName: base,
                 quality: settings.jpegQuality,
                 progress: { value in report((offset + min(max(value, 0), 1)) / stepCount) },
-                rasterDPI: settings.pdfRasterDPI
+                rasterDPI: settings.pdfRasterDPI,
+                keepsPictures: route.keepsPictures(after: index)
             )
             produced = try await backend.convert(request)
             guard let first = produced.first else {

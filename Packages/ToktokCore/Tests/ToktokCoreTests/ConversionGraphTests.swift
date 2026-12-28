@@ -195,4 +195,20 @@ struct ConversionGraphTests {
         #expect(more == [.group(.video, [.mp4, .mkv, .webm, .avi]), .single(.gif), .group(.audio, [.mp3, .m4a, .wav])])
         #expect(ConversionMenu.Group.image.title == "이미지로")
     }
+
+    // MARK: - 그림
+
+    @Test func routesKnowWhetherPicturesSurvive() {
+        func route(_ steps: [(ConverterKind, FileFormat, FileFormat)]) -> ConversionRoute {
+            ConversionRoute(steps: steps.map { ConversionEdge(from: $0.1, to: $0.2, converter: $0.0, cost: 1) })
+        }
+        #expect(route([(.textutil, .docx, .html)]).keepsPictures(after: 0))
+        #expect(route([(.textutil, .odt, .docx), (.pages, .docx, .pages)]).keepsPictures(after: 0))
+        #expect(route([(.textutil, .rtfd, .docx), (.pandoc, .docx, .epub)]).keepsPictures(after: 0))
+        #expect(!route([(.textutil, .docx, .html), (.builtinText, .html, .markdown)]).keepsPictures(after: 0))
+        #expect(!route([(.textutil, .docx, .html), (.builtinText, .html, .epub)]).keepsPictures(after: 0))
+        #expect(!route([(.textutil, .rtfd, .docx), (.pandoc, .docx, .epub), (.builtinText, .epub, .html)]).keepsPictures(after: 0))
+        #expect(!route([(.textutil, .rtfd, .rtf), (.pandoc, .rtf, .markdown)]).keepsPictures(after: 0))
+        #expect(!route([(.textutil, .docx, .html), (.textutil, .html, .odt)]).keepsPictures(after: 0))
+    }
 }

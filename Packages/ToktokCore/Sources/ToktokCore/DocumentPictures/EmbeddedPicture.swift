@@ -16,6 +16,8 @@ public struct EmbeddedPicture: Equatable, Sendable {
     public var height: Double?
     /// 들어갈 자리(본문이나 표 칸) 너비에 대한 비율. 있으면 `width` 보다 우선한다 (pandoc 의 `width=50%`).
     public var relativeWidth: Double?
+    /// 표 칸 안에 있다 (ODT). `relativeWidth` 가 본문이 아니라 칸 너비에 대한 것인지 알려 준다.
+    public var isInTableCell: Bool
     public var crop: PictureCrop
     /// 시계 방향 90° 회전 수 (0…3). 90° 단위가 아닌 기울기는 무시한다.
     public var quarterTurns: Int
@@ -23,13 +25,14 @@ public struct EmbeddedPicture: Equatable, Sendable {
     public var flipsVertically: Bool
 
     public init(
-        source: Source, width: Double? = nil, height: Double? = nil, relativeWidth: Double? = nil, crop: PictureCrop = .none,
-        quarterTurns: Int = 0, flipsHorizontally: Bool = false, flipsVertically: Bool = false
+        source: Source, width: Double? = nil, height: Double? = nil, relativeWidth: Double? = nil, isInTableCell: Bool = false,
+        crop: PictureCrop = .none, quarterTurns: Int = 0, flipsHorizontally: Bool = false, flipsVertically: Bool = false
     ) {
         self.source = source
         self.width = width
         self.height = height
         self.relativeWidth = relativeWidth
+        self.isInTableCell = isInTableCell
         self.crop = crop
         self.quarterTurns = quarterTurns
         self.flipsHorizontally = flipsHorizontally

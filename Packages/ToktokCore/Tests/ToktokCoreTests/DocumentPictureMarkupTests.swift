@@ -383,6 +383,9 @@ struct OpenDocumentPictureMarkupTests {
     @Test func readsRelativeWidth() throws {
         let markup = try #require(extract("<text:p>\(frame(image("Pictures/a.png"), "style:rel-width=\"50.0%\" svg:width=\"300pt\" svg:height=\"200pt\""))</text:p>"))
         #expect(markup.pictures == [EmbeddedPicture(source: .references(["Pictures/a.png"]), width: 300, height: 200, relativeWidth: 0.5)])
+        #expect(markup.pictures.first?.isInTableCell == false)
+        let cell = "<table:table><table:table-row><table:table-cell><text:p>\(frame(image("Pictures/a.png"), "style:rel-width=\"50%\""))</text:p></table:table-cell></table:table-row></table:table>"
+        #expect(try #require(extract(cell)).pictures.first?.isInTableCell == true)
         let scaled = try #require(extract("<text:p>\(frame(image("Pictures/a.png"), "style:rel-width=\"scale\" svg:width=\"300pt\""))</text:p>"))
         #expect(scaled.pictures[0].relativeWidth == nil)
         // LibreOffice 의 캡션 달린 그림: 비율이 본문이 아니라 글상자 너비 기준이라 적힌 크기를 쓴다
@@ -562,6 +565,7 @@ struct RTFPictureMarkupTests {
     @Test func skipsHeadersBackgroundsAndHiddenPictures() throws {
         let pict = "{\\pict\\pngblip \(png)}"
         #expect(try #require(extract("A{\\footnote \(pict)}")).pictures.isEmpty, "각주는 글도 나오지 않는다")
+        #expect(try #require(extract("{\\info{\\title T\(pict)}}A")).pictures.isEmpty, "문서 정보에 끼운 표식은 결과의 제목으로 옮겨 간다")
         let markup = try #require(extract("{\\header \(pict)}{\\*\\background{\\shp\(pict)}}{\\v \(pict)}{\\deleted \(pict)}{\\v\\v0 \(pict)}"))
         #expect(markup.pictures.count == 1)
         #expect(!text(markup).contains("pngblip"), "넣지 않는 그림도 AppKit 에 넘길 글에서는 뺀다")

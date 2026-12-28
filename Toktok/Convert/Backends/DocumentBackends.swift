@@ -2,43 +2,6 @@ import AppKit
 import Foundation
 import ToktokCore
 
-/// macOS textutil 백엔드 (내장): TXT/RTF/RTFD/HTML/DOC/DOCX/ODT/웹 아카이브 사이 변환.
-@MainActor
-final class TextutilBackend: ConverterBackend {
-    let kind = ConverterKind.textutil
-
-    func status() -> ConverterStatus {
-        FileManager.default.isExecutableFile(atPath: ExternalTools.textutil.path) ? .builtin("/usr/bin/textutil") : .missing()
-    }
-
-    func convert(_ request: ConversionRequest) async throws -> [URL] {
-        var input = request.input
-        var work: URL?
-        defer { if let work { try? FileManager.default.removeItem(at: work) } }
-        var args = ["-convert", request.target.preferredExtension]
-        if request.inputFormat == .txt {
-            // textutil 은 BOM 없는 UTF-8 을 잘못 읽을 때가 있다: 인코딩을 알려 주고, UTF-8 이 아니면 UTF-8 사본을 만든다
-            let source = input
-            if (try? String(contentsOf: source, encoding: .utf8)) == nil {
-                let directory = try BackendSupport.makeWorkDirectory("textutil")
-                work = directory
-                let copy = directory.appending(path: "\(request.baseName).txt")
-                try await runDetached { try BackendSupport.writeText(try BackendSupport.readText(source), to: copy) }
-                input = copy
-            }
-            args += ["-inputencoding", "UTF-8"]
-        }
-        if request.target == .txt || request.target == .html {
-            args += ["-encoding", "UTF-8"]
-        }
-        args += ["-output", request.output.path, input.path]
-        let result = try await Shell.run(ExternalTools.textutil, args)
-        try Shell.check(result, tool: "textutil")
-        request.progress(1)
-        return try BackendSupport.requireOutput(request.output, tool: "textutil")
-    }
-}
-
 /// pandoc 백엔드 (brew install pandoc): Markdown/HTML/DOCX/ODT/EPUB/RTF 상호 변환, 일반 텍스트로.
 @MainActor
 final class PandocBackend: ConverterBackend {

@@ -40,6 +40,8 @@ struct ConversionRequest {
     let progress: @Sendable (Double) -> Void
     /// PDF 쪽 → 이미지 해상도 (DPI, 설정의 `pdfRasterDPI`)
     var rasterDPI: Int = DragWheelSettings.defaultPDFRasterDPI
+    /// 이 단계의 결과에 그림을 넣으면 끝까지 남는지 (`ConversionRoute.keepsPictures`)
+    var keepsPictures = true
 
     /// 여러 결과를 둘 수 있는지
     var allowsMultipleOutputs: Bool { multipleOutputDirectory != nil }

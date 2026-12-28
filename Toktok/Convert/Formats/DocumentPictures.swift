@@ -4,12 +4,14 @@ import Foundation
 import ImageIO
 import ToktokCore
 
-/// AppKit 이 문서를 읽으며 버리는 그림을 되살린다 (DOCX·ODT·RTF → 내장 PDF 렌더러).
+/// AppKit 이 문서를 읽으며 버리는 그림을 되살린다 (DOCX·ODT·RTF → 내장 PDF 렌더러, textutil 변환).
 ///
 /// `NSAttributedString` 은 이 세 형식의 그림을 자리 표시도 없이 버린다. 그래서
 /// 1. `prepare`: 그림 자리마다 표식 글자를 끼운 문서와 그림들을 만든다 (Core 의 `…PictureMarkup`). 메인 스레드 밖에서 부른다.
 /// 2. AppKit 이 그 문서를 읽는다.
 /// 3. `place`: 글에 남은 표식을 그림 첨부로 바꾼다. 표식이 없거나 그릴 수 없는 그림은 빠진 수로 센다.
+///
+/// textutil 로 바꿀 때는 2에서 textutil 이 그 문서를 읽고, 3에서 `insert` 가 결과 파일의 표식을 바꾼다 (DocumentPictureExport).
 ///
 /// 문서 묶음 안의 그림만 쓴다. 다른 파일이나 웹을 가리키는 그림은 읽지 않는다.
 enum DocumentPictures {
@@ -30,24 +32,28 @@ enum DocumentPictures {
 
     /// AppKit 에 넘길 문서와 표식 번호별 그림
     struct Prepared: Sendable {
-        fileprivate(set) var data: Data
-        fileprivate(set) var marker: PictureMarker
+        let data: Data
+        /// `data` 의 형식 (docx, odt, rtf)
+        let fileExtension: String
+        let marker: PictureMarker
         /// 표식 번호 순. 그릴 수 없는 것은 nil.
-        fileprivate(set) var pictures: [Picture?]
+        let pictures: [Picture?]
     }
 
     /// 놓을 준비가 된 그림
     struct Picture: Sendable {
-        fileprivate enum Content: Sendable {
-            case bitmap(CGImage, naturalSize: CGSize)
+        enum Content: Sendable {
+            /// `file` 은 풀기 전의 그림 파일
+            case bitmap(CGImage, file: Data, naturalSize: CGSize)
             /// SVG·PDF. 그릴 때 푼다.
             case vector(Data, naturalSize: CGSize)
         }
 
-        fileprivate var content: Content
-        fileprivate var placement: PicturePlacement
+        let content: Content
+        let placement: PicturePlacement
         /// 들어갈 줄 너비에 대한 비율 (`EmbeddedPicture.relativeWidth`)
-        fileprivate var relativeWidth: Double?
+        let relativeWidth: Double?
+        let isInTableCell: Bool
     }
 
     /// 한 그림의 픽셀 상한. 이보다 크다고 적힌 그림은 풀지 않는다 (작은 파일이 수 GB 비트맵이 되지 않게).
@@ -75,7 +81,7 @@ enum DocumentPictures {
             return rtf.range(of: Data("\\pict".utf8)) == nil ? nil : .failed
         }
         guard !markup.pictures.isEmpty else { return nil }
-        return .ready(Prepared(data: markup.data, marker: markup.marker, pictures: markup.pictures.map { picture in
+        return .ready(Prepared(data: markup.data, fileExtension: "rtf", marker: markup.marker, pictures: markup.pictures.map { picture in
             guard case .data(let data) = picture.source else { return nil }
             return decode(data).map { Self.picture(picture, content: $0) }
         }))
@@ -86,14 +92,14 @@ enum DocumentPictures {
         guard let markup = WordPictureMarkup.extract(from: try zip.data(for: part)) else { throw ContainerFormatError.corruptEntry(part) }
         guard !markup.pictures.isEmpty else { return nil }
         let relationships = try OOXMLPackage.readRelationships(for: part, in: zip)
-        return try package(zip, replacing: part, with: markup) { relationships[$0]?.target }
+        return try package(zip, as: "docx", replacing: part, with: markup) { relationships[$0]?.target }
     }
 
     private static func prepareOpenDocument(_ zip: ZipReader) throws -> Prepared? {
         let part = "content.xml"
         guard let markup = OpenDocumentPictureMarkup.extract(from: try zip.data(for: part)) else { throw ContainerFormatError.corruptEntry(part) }
         guard !markup.pictures.isEmpty else { return nil }
-        return try package(zip, replacing: part, with: markup) { reference in
+        return try package(zip, as: "odt", replacing: part, with: markup) { reference in
             // "../그림.png" 는 문서 옆 파일, "https:…" 는 웹이다
             reference.hasPrefix("..") || reference.contains(":") ? nil : PackagePath.resolve(reference, relativeTo: part)
         }
@@ -101,7 +107,7 @@ enum DocumentPictures {
 
     /// 본문만 바꾼 문서 묶음. AppKit 이 읽지 않는 그림 파일은 넣지 않는다.
     private static func package(
-        _ zip: ZipReader, replacing part: String, with markup: PictureMarkup, path: (String) -> String?
+        _ zip: ZipReader, as fileExtension: String, replacing part: String, with markup: PictureMarkup, path: (String) -> String?
     ) throws -> Prepared {
         var decoded: [String: Picture.Content?] = [:]
         func content(at path: String) -> Picture.Content? {
@@ -118,7 +124,7 @@ enum DocumentPictures {
         var writer = ZipWriter()
         writer.copyEntries(of: zip) { !isPictureFile($0) && $0.lowercased() != part.lowercased() }
         writer.addFile(part, data: markup.data, compress: false)
-        return Prepared(data: try writer.archiveData(), marker: markup.marker, pictures: pictures)
+        return Prepared(data: try writer.archiveData(), fileExtension: fileExtension, marker: markup.marker, pictures: pictures)
     }
 
     private static func isPictureFile(_ path: String) -> Bool {
@@ -128,13 +134,13 @@ enum DocumentPictures {
     // MARK: - 그림 풀기
 
     /// 비트맵은 파일에 적힌 픽셀 그대로 쓴다: Word 와 LibreOffice 는 사진의 EXIF 방향을 보지 않고 문서에 적힌 회전만 따른다.
-    private static func decode(_ data: Data) -> Picture.Content? {
+    static func decode(_ data: Data) -> Picture.Content? {
         if let source = CGImageSourceCreateWithData(data as CFData, nil),
            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int {
             guard width > 0, height > 0, width <= maximumPixels / height,
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-            return .bitmap(image, naturalSize: CGSize(
+            return .bitmap(image, file: data, naturalSize: CGSize(
                 width: Double(width) * 72 / resolution(properties[kCGImagePropertyDPIWidth]),
                 height: Double(height) * 72 / resolution(properties[kCGImagePropertyDPIHeight])
             ))
@@ -146,20 +152,21 @@ enum DocumentPictures {
     }
 
     /// 그림 파일에 적힌 dpi. 없거나 이상하면 96 (Word·LibreOffice 와 같다).
-    private static func resolution(_ value: Any?) -> Double {
+    static func resolution(_ value: Any?) -> Double {
         guard let dpi = value as? Double, dpi.isFinite, dpi >= 1 else { return 96 }
         return dpi
     }
 
-    private static func picture(_ picture: EmbeddedPicture, content: Picture.Content) -> Picture {
+    static func picture(_ picture: EmbeddedPicture, content: Picture.Content) -> Picture {
         let natural: CGSize
         switch content {
-        case .bitmap(_, let size), .vector(_, let size): natural = size
+        case .bitmap(_, _, let size), .vector(_, let size): natural = size
         }
         return Picture(
             content: content, placement: PicturePlacement(picture, naturalWidth: natural.width, naturalHeight: natural.height),
             // 비율은 돌리기 전 너비의 것이라, 누운 그림에는 쓸 수 없다
-            relativeWidth: picture.quarterTurns % 2 == 0 ? picture.relativeWidth : nil
+            relativeWidth: picture.quarterTurns % 2 == 0 ? picture.relativeWidth : nil,
+            isInTableCell: picture.isInTableCell
         )
     }
 
@@ -195,7 +202,14 @@ enum DocumentPictures {
         let signatures = [Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])]
             + [0xE0, 0xE1, 0xE2, 0xED, 0xEE, 0xDB].map { Data([0xFF, 0xD8, 0xFF, $0]) }
         guard signatures.contains(where: { data.range(of: $0) != nil }) else { return nil }
-        return "구버전 Word 문서(.doc)의 그림은 넣지 못했습니다. DOCX 로 저장해 바꾸면 들어갑니다"
+        return "구버전 Word 문서(.doc)의 그림은 넣지 못했습니다. Word 나 Pages 에서 DOCX 로 저장하면 그림이 남습니다"
+    }
+
+    /// textutil 과 내장 EPUB 작성기는 HTML 의 그림을 옮기지 않는다. 그림이 있으면 알린다.
+    static func noteForWebPage(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              String(decoding: data, as: UTF8.self).range(of: "<img", options: .caseInsensitive) != nil else { return nil }
+        return "그림은 넣지 못했습니다. pandoc 을 설치하면 들어갑니다"
     }
 
     private static func attachment(for picture: Picture) -> NSTextAttachment {
@@ -217,7 +231,7 @@ enum DocumentPictures {
     }
 
     /// 보이는 부분이 `rect` 를 채우게 그린다. 자르기 → 뒤집기 → 회전(시계 방향 90° 단위) 순.
-    private static func draw(_ content: Picture.Content, placement: PicturePlacement, in rect: CGRect, context: CGContext) {
+    static func draw(_ content: Picture.Content, placement: PicturePlacement, in rect: CGRect, context: CGContext) {
         let sideways = placement.quarterTurns % 2 != 0
         let box = CGSize(width: sideways ? rect.height : rect.width, height: sideways ? rect.width : rect.height)
         let visible = placement.visible
@@ -235,7 +249,7 @@ enum DocumentPictures {
             width: whole.width, height: whole.height
         )
         switch content {
-        case .bitmap(let image, _): context.draw(image, in: target)
+        case .bitmap(let image, _, _): context.draw(image, in: target)
         case .vector(let data, _): autoreleasepool { _ = NSImage(data: data)?.draw(in: target) }
         }
     }

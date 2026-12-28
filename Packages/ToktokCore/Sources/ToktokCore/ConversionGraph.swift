@@ -115,6 +115,17 @@ public struct ConversionRoute: Sendable, Hashable {
         for note in steps.compactMap(\.note) where !seen.contains(note) { seen.append(note) }
         return seen
     }
+
+    /// `index` 번째 단계가 만든 문서에 든 그림이 뒤따르는 단계를 거쳐 끝까지 남는지.
+    /// Markdown 과 텍스트에는 그림을 담을 수 없고, 내장 EPUB 읽기·쓰기와 textutil 의 HTML 읽기는 그림을 옮기지 않는다.
+    public func keepsPictures(after index: Int) -> Bool {
+        steps.dropFirst(index + 1).allSatisfy { step in
+            switch (step.converter, step.from, step.to) {
+            case (_, _, .markdown), (_, _, .txt), (.builtinText, _, .epub), (.builtinText, .epub, _), (.textutil, .html, _): return false
+            default: return true
+            }
+        }
+    }
 }
 
 /// 변환 메뉴의 대상 하나. 사용할 수 없으면 무엇을 설치하면 되는지 알려 준다.

@@ -444,6 +444,7 @@ tools/             개발·설치 스크립트 (install.sh, install-converters.s
 - 인터넷에서 받아 격리 표시가 있는 압축 파일을 풀면 나온 파일에도 격리 표시를 붙인다. 이때 TAR·7z·RAR 에 담긴 Finder 태그 같은 메타데이터는 되살리지 않는다.
 - PDF 메타데이터 지우기를 해도 PDF 를 만든 프로그램 표시와 만든·고친 날짜는 macOS 가 저장하면서 새로 넣는다.
 - 변환 품질 제한: PDF → DOCX/TXT/MD/HTML/EPUB 은 내장으로는 글자만 옮긴다 (그림·표 배치 없음, LibreOffice 가 있으면 레이아웃을 근사). PDF → PPTX 는 내장으로는 쪽을 그림으로 넣고 쪽 글자를 발표자 노트에 둔다 (LibreOffice 는 편집 가능한 글자). PDF → XLSX 는 글자 줄을 넓은 공백 기준으로 칸에 나눈다. XLSX → CSV 는 서식·수식 없이 값만, 시트가 여럿이면 시트마다 파일. 문서 → PDF 내장 렌더러는 A4, NSAttributedString 이 읽는 서식까지 (머리글·각주는 없음). DOCX·ODT·RTF 의 그림은 크기·자르기·뒤집기·90° 회전대로 넣되, 떠 있는 그림은 그 자리의 글 사이에 놓는다. 표의 행은 쪽 끝에 걸리면 통째로 다음 쪽으로 가고, 한 쪽보다 긴 행과 여러 행에 걸친 칸은 줄 사이에서 나뉜다. 문서 밖을 가리키는 그림, 차트, WMF·EMF, 무늬로 깐 그림, 그림으로 채운 ODT 도형과 구버전 `.doc` 의 그림은 넣지 못하고 결과에 알린다 (`.doc` 은 PNG·JPEG 만 알아본다).
+- 문서끼리 textutil 로 바꿀 때도 DOCX·ODT·RTF·RTFD·웹 아카이브의 그림을 제자리에 넣는다. PNG·JPEG 은 파일 그대로 옮기고, 자르거나 돌린 그림과 다른 형식은 보이는 모양대로 PNG(사진은 JPEG)로 굳힌다. HTML 은 그림까지 한 파일에 담는다. 표 칸이나 쪽보다 넓은 그림은 줄인다. 다음 그림은 넣지 못하고 결과에 알린다: 위에 적은 것들, HTML 을 다른 문서로 바꿀 때, Markdown 이나 (pandoc 없이) EPUB 으로 바꿀 때, RTFD·웹 아카이브를 PAGES 로 바꿀 때(pandoc 이 없으면 ODT 도).
 - 내장으로 안 되는 것: MP3·OGG·Opus·WMA 쓰기(macOS 에 인코더 없음), MKV·WebM·AVI·WMV 읽기, WebP 쓰기(ImageIO 는 읽기만), PPT/PPTX/Keynote/ODP·XLS/ODS/Numbers·Pages 읽기(공개 API 없음) — 각각 ffmpeg, cwebp, LibreOffice 또는 iWork 앱이 있으면 된다. iWork 앱은 AppleScript 로 쓰므로 처음 쓸 때 자동화 권한 창이 뜨고, 톡톡이 띄운 앱만 변환 뒤 다시 끈다.
 - iWork 변환의 한계 (실제 앱으로 확인하지 못했다): 톡톡이 띄운 앱에서 문서를 아직 열지 않고 있으면(템플릿을 고르는 중 등) 2.5초 뒤 앱이 종료된다. 원래 떠 있던 앱이 답하지 않는 상태에서 변환이 취소되면 임시 사본 창이 남을 수 있다.
 - HWP 등 Tangerine 목록 밖의 형식은 다루지 않는다.

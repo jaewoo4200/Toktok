@@ -379,7 +379,7 @@ enum DocumentPDFRenderer {
     }
 
     /// 첨부가 그려지는 크기. 셀이 있으면 `bounds` 가 아니라 셀의 그림 크기로 그린다.
-    private static func placedSize(of attachment: NSTextAttachment) -> CGSize? {
+    static func placedSize(of attachment: NSTextAttachment) -> CGSize? {
         if let image = (attachment.attachmentCell as? NSTextAttachmentCell)?.image { return image.size }
         let placed = attachment.bounds.size
         return placed.width > 0 && placed.height > 0 ? placed : image(of: attachment)?.size
