@@ -163,10 +163,12 @@ final class PandocBackend: ConverterBackend {
 /// LibreOffice 백엔드 (brew install --cask libreoffice): `soffice --headless --convert-to`.
 /// 오피스 문서·프레젠테이션·스프레드시트 → PDF 와 서로 변환, PDF → DOCX/PPTX (레이아웃 근사), iWork 가져오기.
 /// 매번 따로 만든 사용자 프로필로 띄워 이미 열려 있는 LibreOffice 와 부딪치지 않게 한다.
+/// 문서 밖 그림은 읽지 못하게 막고 (`LibreOfficeSandbox`) 빠진 수를 알린다 (`OutsidePictures`).
 @MainActor
 final class LibreOfficeBackend: ConverterBackend {
     let kind = ConverterKind.libreOffice
     private let settings: DragWheelSettings
+    private static let timeout: Duration = .seconds(300)
 
     static let applicationPaths = [
         "/Applications/LibreOffice.app/Contents/MacOS/soffice",
@@ -214,7 +216,7 @@ final class LibreOfficeBackend: ConverterBackend {
             args.append("--infilter=\(filter)")
         }
         args += ["--convert-to", Self.exportSpec(for: request.target), "--outdir", outDirectory.path, request.input.path]
-        let result = try await Shell.run(soffice, args, timeout: .seconds(300))
+        let result = try await run(soffice, args, request: request, workDirectory: work)
         try Shell.check(result, tool: "LibreOffice")
         let produced = try FileManager.default.contentsOfDirectory(at: outDirectory, includingPropertiesForKeys: nil)
             .filter { !$0.lastPathComponent.hasPrefix(".") }
@@ -231,8 +233,28 @@ final class LibreOfficeBackend: ConverterBackend {
             DebugLog.log("LibreOffice extra outputs dropped: \(produced.filter { $0 != output }.map(\.lastPathComponent))")
         }
         try FileManager.default.moveItem(at: output, to: request.output)
+        if request.keepsPictures, ![.txt, .csv].contains(request.target) {
+            let input = request.input
+            if let note = OutsidePictures.note(missing: try await runDetached { OutsidePictures.count(in: input) }) {
+                ConversionNotes.add("\(request.baseName): \(note)")
+            }
+        }
         request.progress(1)
         return [request.output]
+    }
+
+    /// 문서가 가리키는 다른 파일과 서버에 닿지 못하게 띄운다. 웹 페이지는 옆에 둔 CSS 와 그림을 쓰는 것이 정상이라 막지 않는다:
+    /// LibreOffice 는 `<img>` 는 넣지 않지만 `background` 속성의 그림은 어디에 있든 넣는다.
+    private func run(_ soffice: URL, _ args: [String], request: ConversionRequest, workDirectory: URL) async throws -> (status: Int32, stderr: String) {
+        let input = request.input
+        if request.inputFormat == .html, try await runDetached({ OutsidePictures.isWebPage(input) }) {
+            return try await Shell.run(soffice, args, timeout: Self.timeout)
+        }
+        // LibreOffice 는 임시 파일을 다시 읽는다: 읽을 수 있는 작업 폴더에 두게 한다
+        let temporary = workDirectory.appending(path: "tmp", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        let sandbox = try LibreOfficeSandbox.arguments(running: soffice, input: input, workDirectory: workDirectory)
+        return try await Shell.run(LibreOfficeSandbox.launcher, sandbox + args, environment: ["TMPDIR": temporary.path + "/"], timeout: Self.timeout)
     }
 
     /// LibreOffice 결과 폴더에서 진짜 결과 고르기: 입력 이름(확장자 뺀 것) + 대상 확장자.

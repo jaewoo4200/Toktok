@@ -383,6 +383,17 @@ enum OOXMLPackage {
         return result
     }
 
+    /// 부품이 가리키는 문서 밖 그림의 관계 ID
+    static func outsidePictureIDs(for partPath: String, in zip: ZipReader) throws -> Set<String> {
+        let path = PackagePath.relationshipsPath(for: partPath)
+        guard zip.contains(path) else { return [] }
+        return Set(try ContainerXML.elements(in: try zip.data(for: path), part: path).compactMap { element in
+            guard element.name == "Relationship", element.attribute("Type")?.hasSuffix("/image") == true,
+                  element.attribute("TargetMode")?.lowercased() == "external" else { return nil }
+            return element.attribute("Id")
+        })
+    }
+
     /// _rels/.rels 의 officeDocument 대상 (Transitional·Strict 모두 "…/officeDocument" 로 끝난다)
     static func mainDocumentPath(in zip: ZipReader) throws -> String? {
         let relationships = try readRelationships(for: "", in: zip)

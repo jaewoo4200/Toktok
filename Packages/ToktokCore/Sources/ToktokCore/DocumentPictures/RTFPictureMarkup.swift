@@ -94,7 +94,7 @@ public enum RTFPictureMarkup {
         /// 그림의 16진수나 속성의 글자. 수 MB 가 한 바이트씩 지나므로 그림을 지역 변수로 꺼내지 않는다 (꺼내면 바이트마다 전체가 복사된다).
         private mutating func readText(_ byte: UInt8) {
             if picture?.depth == groups.count {
-                if let digit = Self.hexValue(byte) { picture?.hex.append(digit) }
+                if let digit = RTFByte.hexValue(byte) { picture?.hex.append(digit) }
             } else if byte != 0x0A, byte != 0x0D, groups[groups.count - 1].destination == "sn" || groups[groups.count - 1].destination == "sv" {
                 propertyText.append(byte)
             }
@@ -104,13 +104,13 @@ public enum RTFPictureMarkup {
         private mutating func readControl() -> Bool {
             index += 1
             guard index < bytes.count else { return false }
-            guard Self.isLetter(bytes[index]) else {
+            guard RTFByte.isLetter(bytes[index]) else {
                 if bytes[index] == UInt8(ascii: "*"), groups[groups.count - 1].destination == nil { groups[groups.count - 1].isIgnorable = true }
                 index += bytes[index] == UInt8(ascii: "'") ? 3 : 1
                 return true
             }
             let wordStart = index
-            while index < bytes.count, Self.isLetter(bytes[index]) { index += 1 }
+            while index < bytes.count, RTFByte.isLetter(bytes[index]) { index += 1 }
             let word = String(decoding: bytes[wordStart..<index], as: UTF8.self)
             let numberStart = index
             if index < bytes.count, bytes[index] == UInt8(ascii: "-") { index += 1 }
@@ -323,18 +323,21 @@ public enum RTFPictureMarkup {
             }
             return data
         }
+    }
+}
 
-        private static func hexValue(_ byte: UInt8) -> UInt8? {
-            switch byte {
-            case 0x30...0x39: return byte - 0x30
-            case 0x41...0x46: return byte - 0x37
-            case 0x61...0x66: return byte - 0x57
-            default: return nil
-            }
-        }
+/// RTF 를 바이트로 훑을 때 쓰는 판별
+enum RTFByte {
+    static func isLetter(_ byte: UInt8) -> Bool {
+        (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+    }
 
-        private static func isLetter(_ byte: UInt8) -> Bool {
-            (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+    static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30...0x39: return byte - 0x30
+        case 0x41...0x46: return byte - 0x37
+        case 0x61...0x66: return byte - 0x57
+        default: return nil
         }
     }
 }

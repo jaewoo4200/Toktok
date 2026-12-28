@@ -60,9 +60,11 @@ extension PictureDocumentTesting {
 
     func words(_ text: String) -> String { "<w:r><w:t xml:space=\"preserve\">\(text)</w:t></w:r>" }
 
-    /// `media`: 관계 ID → 그림 (파일 이름은 ID.bin). `external`: 관계 ID → 문서 밖 주소. `styles`: 스타일 부품의 내용
+    /// `media`: 관계 ID → 그림 (파일 이름은 ID.bin). `external`: 관계 ID → 문서 밖 주소. `styles`: 스타일 부품의 내용.
+    /// `chunks`: 끼운 문서 조각 (확장자 → 형식과 내용). 확장자가 관계 ID 이고, 본문에 `w:altChunk` 를 적어야 보인다.
     func docx(
         _ body: String, media: [String: Data] = [:], external: [String: String] = [:], styles: String? = nil, extraPart: Data? = nil,
+        chunks: [String: (type: String, text: String)] = [:],
         encoding: String.Encoding = .utf8, in directory: URL
     ) throws -> URL {
         let namespaces = [
@@ -77,6 +79,8 @@ extension PictureDocumentTesting {
         for (id, target) in external {
             relationships += "<Relationship Id=\"\(id)\" Type=\"\(OOXMLPackage.relationshipNamespace)/image\" Target=\"\(target)\" TargetMode=\"External\"/>"
         }
+        for id in chunks.keys { relationships += "<Relationship Id=\"\(id)\" Type=\"\(OOXMLPackage.relationshipNamespace)/aFChunk\" Target=\"chunk.\(id)\"/>" }
+        let chunkTypes = chunks.map { "<Default Extension=\"\($0.key)\" ContentType=\"\($0.value.type)\"/>" }.joined()
         let stylesType = styles == nil ? "" : "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
         var zip = ZipWriter()
         if let styles {
@@ -84,7 +88,7 @@ extension PictureDocumentTesting {
             zip.addFile("word/styles.xml", data: Data("<w:styles \(namespaces)>\(styles)</w:styles>".utf8))
         }
         zip.addFile("[Content_Types].xml", data: Data("""
-        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>\(stylesType)</Types>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="image/png"/>\(chunkTypes)<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>\(stylesType)</Types>
         """.utf8))
         zip.addFile("_rels/.rels", data: OOXMLPackage.relationshipsXML([
             .init(id: "rId1", type: OOXMLPackage.officeDocumentType, target: "word/document.xml"),
@@ -95,6 +99,7 @@ extension PictureDocumentTesting {
         ))
         zip.addFile("word/_rels/document.xml.rels", data: Data((relationships + "</Relationships>").utf8))
         for (id, data) in media { zip.addFile("word/media/\(id).bin", data: data) }
+        for (id, chunk) in chunks { zip.addFile("word/chunk.\(id)", data: Data(chunk.text.utf8)) }
         if let extraPart { zip.addFile("docProps/extra.bin", data: extraPart, compress: false) }
         let url = directory.appending(path: "문서.docx")
         try zip.archiveData().write(to: url)
