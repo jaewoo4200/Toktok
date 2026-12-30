@@ -114,8 +114,16 @@ final class FormatConvertAction: ConversionAction {
         }
         var firstError: Error?
         for route in routes {
+            // 실패한 경로가 남긴 안내는 결과와 상관없다
+            let notes = ConversionNotes()
             do {
-                return try await execute(route, input: url, descriptor: descriptor, progress: progress)
+                let produced = try await ConversionNotes.$current.withValue(notes) {
+                    try await execute(route, input: url, descriptor: descriptor, progress: progress)
+                }
+                // 메뉴에는 첫 파일의 첫 경로에 대한 주의만 적혀 있다
+                let undisclosed = route.notes.filter { note?.contains($0) != true }.map { "\(descriptor.baseName): \($0)" }
+                for note in notes.all + undisclosed { ConversionNotes.add(note) }
+                return produced
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

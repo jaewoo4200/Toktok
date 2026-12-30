@@ -213,6 +213,13 @@ struct TabularTextHTMLTableTests {
         #expect(!headerOnly.contains("<tbody>"))
     }
 
+    /// 날짜·전화번호가 접히지 않고, 인쇄할 때 한 행이 두 쪽으로 갈라지지 않게
+    @Test func cellsGrowWithTheirTextAndRowsStayWhole() {
+        let html = TabularText.htmlTable([["h"], ["2026-12-29"]], title: "t")
+        #expect(html.contains("width: max-content") && html.contains("max-width: 24em"))
+        #expect(html.contains("tr { break-inside: avoid; }"))
+    }
+
     @Test func keepsNewlinesVisibleWithPreWrap() {
         let html = TabularText.htmlTable([["h"], ["줄1\n줄2"]], title: "t")
         #expect(html.contains("white-space: pre-wrap"))

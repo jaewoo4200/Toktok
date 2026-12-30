@@ -133,6 +133,7 @@ final class ConverterRegistry {
             AVFoundationBackend(),
             TextutilBackend(),
             BuiltinTextBackend(),
+            WebKitBackend(),
             ArchiverBackend(),
             FFmpegBackend(settings: settings),
             CWebPBackend(settings: settings),
@@ -143,6 +144,7 @@ final class ConverterRegistry {
             IWorkBackend(app: .numbers, settings: settings),
             IWorkBackend(app: .keynote, settings: settings),
             UnarBackend(settings: settings),
+            RhwpBackend(settings: settings),
         ]
     }
 

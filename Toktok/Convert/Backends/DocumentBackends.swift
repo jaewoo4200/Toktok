@@ -163,7 +163,7 @@ final class PandocBackend: ConverterBackend {
 /// LibreOffice 백엔드 (brew install --cask libreoffice): `soffice --headless --convert-to`.
 /// 오피스 문서·프레젠테이션·스프레드시트 → PDF 와 서로 변환, PDF → DOCX/PPTX (레이아웃 근사), iWork 가져오기.
 /// 매번 따로 만든 사용자 프로필로 띄워 이미 열려 있는 LibreOffice 와 부딪치지 않게 한다.
-/// 문서 밖 그림은 읽지 못하게 막고 (`LibreOfficeSandbox`) 빠진 수를 알린다 (`OutsidePictures`).
+/// 문서 밖 그림은 읽지 못하게 막고 (`DocumentSandbox`) 빠진 수를 알린다 (`OutsidePictures`).
 @MainActor
 final class LibreOfficeBackend: ConverterBackend {
     let kind = ConverterKind.libreOffice
@@ -247,14 +247,16 @@ final class LibreOfficeBackend: ConverterBackend {
     /// LibreOffice 는 `<img>` 는 넣지 않지만 `background` 속성의 그림은 어디에 있든 넣는다.
     private func run(_ soffice: URL, _ args: [String], request: ConversionRequest, workDirectory: URL) async throws -> (status: Int32, stderr: String) {
         let input = request.input
+        let fonts = try await runDetached { try LibreOfficeFonts.configuration() }
         if request.inputFormat == .html, try await runDetached({ OutsidePictures.isWebPage(input) }) {
-            return try await Shell.run(soffice, args, timeout: Self.timeout)
+            return try await Shell.run(soffice, args, environment: ["FONTCONFIG_FILE": fonts.path], timeout: Self.timeout)
         }
         // LibreOffice 는 임시 파일을 다시 읽는다: 읽을 수 있는 작업 폴더에 두게 한다
         let temporary = workDirectory.appending(path: "tmp", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        let sandbox = try LibreOfficeSandbox.arguments(running: soffice, input: input, workDirectory: workDirectory)
-        return try await Shell.run(LibreOfficeSandbox.launcher, sandbox + args, environment: ["TMPDIR": temporary.path + "/"], timeout: Self.timeout)
+        let sandbox = try DocumentSandbox.arguments(running: soffice, input: input, workDirectory: workDirectory, resources: fonts.deletingLastPathComponent())
+        let environment = ["TMPDIR": temporary.path + "/", "FONTCONFIG_FILE": fonts.path]
+        return try await Shell.run(DocumentSandbox.launcher, sandbox + args, environment: environment, timeout: Self.timeout, tool: "LibreOffice")
     }
 
     /// LibreOffice 결과 폴더에서 진짜 결과 고르기: 입력 이름(확장자 뺀 것) + 대상 확장자.

@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import Toktok
 
-/// `soffice` 자리에 `/bin/cat` 을 띄워 무엇을 읽을 수 있는지 본다 (LibreOffice 가 없어도 돈다)
-@Suite("LibreOffice 샌드박스 규칙")
-struct LibreOfficeSandboxTests {
+/// 도구 자리에 `/bin/cat` 을 띄워 무엇을 읽을 수 있는지 본다 (LibreOffice 가 없어도 돈다)
+@Suite("문서 도구의 샌드박스 규칙")
+struct DocumentSandboxTests {
     private struct Files {
         let input: URL, work: URL, neighbor: URL
     }
@@ -19,8 +19,8 @@ struct LibreOfficeSandboxTests {
     }
 
     private func canRead(_ url: URL, running executable: URL = URL(fileURLWithPath: "/bin/cat"), _ files: Files) async throws -> Bool {
-        let arguments = try LibreOfficeSandbox.arguments(running: executable, input: files.input, workDirectory: files.work)
-        return try await Shell.run(LibreOfficeSandbox.launcher, arguments + [url.path]).status == 0
+        let arguments = try DocumentSandbox.arguments(running: executable, input: files.input, workDirectory: files.work)
+        return try await Shell.run(DocumentSandbox.launcher, arguments + [url.path]).status == 0
     }
 
     @Test func onlyTheInputAndTheWorkFolderAreReadable() async throws {
@@ -29,6 +29,29 @@ struct LibreOfficeSandboxTests {
             #expect(try await canRead(files.work.appending(path: "tmp"), files))
             let readsNeighbor = try await canRead(files.neighbor, files)
             #expect(!readsNeighbor)
+        }
+    }
+
+    @Test func theResourceFolderIsReadable() async throws {
+        try await withFiles { directory, files in
+            let resources = directory.appending(path: "자원", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+            let file = resources.appending(path: "a")
+            try Data("글".utf8).write(to: file)
+            let cat = URL(fileURLWithPath: "/bin/cat")
+            let arguments = try DocumentSandbox.arguments(running: cat, input: files.input, workDirectory: files.work, resources: resources)
+            #expect(try await Shell.run(DocumentSandbox.launcher, arguments + [file.path]).status == 0)
+        }
+    }
+
+    @Test func writingCanBeKeptInsideTheWorkFolder() async throws {
+        try await withFiles { directory, files in
+            let touch = URL(fileURLWithPath: "/usr/bin/touch")
+            let arguments = try DocumentSandbox.arguments(running: touch, input: files.input, workDirectory: files.work, writesOnlyWork: true)
+            for (url, isAllowed) in [(files.work.appending(path: "a"), true), (directory.appending(path: "b"), false), (files.input, false)] {
+                let status = try await Shell.run(DocumentSandbox.launcher, arguments + [url.path]).status
+                #expect((status == 0) == isAllowed, "\(url.lastPathComponent)")
+            }
         }
     }
 

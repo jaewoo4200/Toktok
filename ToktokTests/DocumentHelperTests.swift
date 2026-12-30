@@ -37,6 +37,41 @@ struct DocumentHelperTests {
         return (text, first, last)
     }
 
+    /// 빈칸으로 줄을 맞춘 글은 한글이 섞여도 칸이 맞는다
+    @Test func alignedTextKeepsItsColumns() {
+        let rows = ["이름      금액   비고", "name      price  note", "김철수    12,000 완료"]
+        let isAligned = { (text: String) in DocumentPDFRenderer.alignedLineCount(text.split(separator: "\n")) == 2 }
+        #expect(isAligned(rows.joined(separator: "\n")) && isAligned("├── 가\n│   └── 나") && isAligned("drwx  5 kim  160 가\n-rw-  1 kim    8 나"))
+        for text in ["보통 글.  두 칸을 띄어도\n    들여 써도 표가 아니다", "계약서\n성명      (인)", "제목\n──────\n본문"] { #expect(!isAligned(text), "\(text)") }
+        // 10칸 앞머리의 너비가 모두 같다
+        let widths = ["이름      ", "name      ", "김철수    "].map { prefix in
+            let text = DocumentPDFRenderer.plainAttributedString(rows.joined(separator: "\n"))
+            return text.attributedSubstring(from: (text.string as NSString).range(of: prefix)).size().width
+        }
+        #expect(widths.allSatisfy { abs($0 - widths[0]) < 0.1 }, "\(widths)")
+        // 표 앞뒤의 문단은 보통 글꼴 그대로
+        let mixed = DocumentPDFRenderer.plainAttributedString("앞 문단\r\n\r\n" + rows.joined(separator: "\r\n") + "\r\n\r\n뒤 문단")
+        #expect(mixed.string == "앞 문단\n\n" + rows.joined(separator: "\n") + "\n\n뒤 문단")
+        let font = { (word: String) in mixed.attribute(.font, at: (mixed.string as NSString).range(of: word).location, effectiveRange: nil) as? NSFont }
+        #expect(font("앞 문단") == .systemFont(ofSize: 12) && font("뒤 문단") == .systemFont(ofSize: 12) && font("price")?.isFixedPitch == true)
+        // 행 사이에 빈 줄이 있어도 표다
+        let spaced = DocumentPDFRenderer.plainAttributedString("앞 문단\n\n" + rows.joined(separator: "\n\n") + "\n\n뒤 문단")
+        let spacedFont = { (word: String) in spaced.attribute(.font, at: (spaced.string as NSString).range(of: word).location, effectiveRange: nil) as? NSFont }
+        #expect(["name", "price", "12,000"].allSatisfy { spacedFont($0)?.isFixedPitch == true } && spacedFont("뒤 문단") == .systemFont(ofSize: 12))
+    }
+
+    /// 번호나 "이름표:" 뒤, 문장 끝에 빈칸을 여럿 둔 보통 글
+    @Test("표가 아닌 글", arguments: [
+        "1.   목적물. 이 계약은 집을 빌리는 것이다.\n\n2.   기간. 두 해로 한다.\n\n(a)   알림은 글로 한다.", "-   따뜻한 겉옷\n\n-   물병 하나",
+        "일시:   3월 2일\n\n장소:   시청 앞", "It was late.  Nobody came.  We left.\nThe room    was empty.  We waited.",
+    ])
+    func proseIsNotATable(text: String) {
+        let result = DocumentPDFRenderer.plainAttributedString(text)
+        var fonts: Set<NSFont> = []
+        result.enumerateAttribute(.font, in: NSRange(location: 0, length: result.length)) { value, _, _ in if let font = value as? NSFont { fonts.insert(font) } }
+        #expect(fonts == [.systemFont(ofSize: 12)])
+    }
+
     /// 작은 PNG (색 사각형)
     private func pngData(width: Int, height: Int) throws -> Data {
         let image = try SampleFiles.gradientImage(width: width, height: height)

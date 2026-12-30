@@ -71,12 +71,69 @@ struct ConversionGraphTests {
         #expect(office?.notes == ["레이아웃 근사"])
     }
 
-    @Test func slidesToImagesNeedAnOfficeApp() {
-        #expect(planner().route(from: .pptx, to: .jpeg) == nil)
-        #expect(planner().idealRoute(from: .pptx, to: .jpeg)?.converters == [.libreOffice, .pdfKit])
+    @Test func slidesGoThroughQuickLookOnlyWithoutAnOfficeApp() {
+        let builtin = planner().route(from: .pptx, to: .pdf)
+        #expect(converters(builtin) == [.webKit])
+        #expect(builtin?.notes == ["배치 근사"])
+        #expect(planner().route(from: .ppt, to: .jpeg)?.converters == [.webKit, .pdfKit])
+        #expect(converters(planner().route(from: .xls, to: .pdf)) == [.webKit])
+        #expect(converters(planner(.libreOffice).route(from: .pptx, to: .pdf)) == [.libreOffice])
+        #expect(converters(planner(.libreOffice).route(from: .xls, to: .pdf)) == [.libreOffice])
+        #expect(planner().route(from: .odp, to: .pdf) == nil)
+        // 고칠 수 없는 그림 슬라이드를 만들지 않고 LibreOffice 를 안내한다
+        #expect(planner().route(from: .ppt, to: .pptx) == nil)
+        #expect(planner().idealRoute(from: .ppt, to: .pptx)?.converters == [.libreOffice])
+        #expect(planner().idealRoute(from: .odp, to: .jpeg)?.converters == [.libreOffice, .pdfKit])
         let viaKeynote = planner(.keynote).route(from: .pptx, to: .pdf)
         #expect(converters(viaKeynote) == [.keynote, .keynote])
         #expect(viaKeynote?.steps.first?.to == .keynote)
+    }
+
+    /// 웹 문서와 배치가 단순한 글은 LibreOffice 가 있어도 macOS 로, 머리글·각주가 있는 문서는 LibreOffice 로
+    @Test func pagesAndPlainTextPreferTheMac() {
+        let everything = ConversionPlanner(available: Set(ConverterKind.allCases))
+        #expect(everything.routes(from: .html, to: .pdf).map(\.converters) == [[.webKit], [.libreOffice], [.builtinText]])
+        #expect(everything.route(from: .markdown, to: .pdf)?.converters.last == .webKit)
+        #expect(everything.route(from: .epub, to: .pdf)?.converters.last == .webKit)
+        for format in [FileFormat.txt, .rtfd, .webarchive] {
+            #expect(converters(everything.route(from: format, to: .pdf)) == [.builtinText], "\(format)")
+        }
+        for format in [FileFormat.csv, .tsv] {
+            #expect(converters(everything.route(from: format, to: .pdf)) == [.builtinText, .webKit], "\(format)")
+        }
+        for format in [FileFormat.rtf, .doc, .docx, .odt] {
+            #expect(converters(everything.route(from: format, to: .pdf)) == [.libreOffice], "\(format)")
+            #expect(converters(planner().route(from: format, to: .pdf)) == [.builtinText], "\(format)")
+        }
+    }
+
+    /// 한글 문서는 rhwp 하나로 읽는다. PDF 는 모양 그대로, 나머지는 글의 짜임을 HTML 로 뽑아 잇는다.
+    @Test func hangulDocumentsNeedOnlyRhwp() {
+        let tools = planner(.rhwp)
+        for format in [FileFormat.hwp, .hwpx] {
+            #expect(converters(tools.route(from: format, to: .pdf)) == [.rhwp])
+            #expect(tools.route(from: format, to: .pdf)?.notes == [])
+            #expect(tools.route(from: format, to: .docx)?.steps.map(\.to) == [.html, .docx])
+            #expect(tools.route(from: format, to: .docx)?.notes == ["서식 단순화"])
+            #expect(converters(tools.route(from: format, to: .markdown)) == [.rhwp, .builtinText])
+            #expect(planner(.rhwp, .pandoc).route(from: format, to: .docx)?.keepsPictures(after: 0) == true)
+            #expect(planner().route(from: format, to: .pdf) == nil)
+            #expect(planner().idealRoute(from: format, to: .pdf)?.converters == [.rhwp])
+        }
+        #expect(converters(tools.route(from: .hwp, to: .hwpx)) == [.rhwp])
+        #expect(converters(tools.route(from: .hwpx, to: .hwp)) == [.rhwp])
+        // LibreOffice 까지 있어도 PDF 를 거쳐 글자를 다시 뽑지 않는다
+        let everything = ConversionPlanner(available: Set(ConverterKind.allCases))
+        #expect(everything.route(from: .hwp, to: .docx)?.steps.first?.to == .html)
+        // 섞어 끌면 두 형식이 다 나온다 (이미 그 형식인 파일은 건너뛴다)
+        let hangulTargets = { (names: [String]) in
+            tools.options(for: names.map { file($0) }).map(\.target).filter { [.hwp, .hwpx].contains($0) }
+        }
+        #expect(hangulTargets(["a.hwp"]) == [.hwpx] && hangulTargets(["a.hwpx"]) == [.hwp])
+        #expect(Set(hangulTargets(["a.hwp", "b.hwpx"])) == [.hwp, .hwpx])
+        #expect(hangulTargets(["a.hwp", "b.docx"]).isEmpty && hangulTargets(["b.docx"]).isEmpty)
+        #expect(FileFormat(typeIdentifier: nil, fileName: "공문.HWP") == .hwp)
+        #expect(FileFormat(typeIdentifier: "dyn.ah62d4rv4ge80y8d", fileName: "공문.hwpx") == .hwpx)
     }
 
     @Test func renderedPDFIsNotReusedAsSource() {
@@ -155,8 +212,8 @@ struct ConversionGraphTests {
         #expect(pdf.first { $0.target == .pptx }?.note == "쪽을 그림으로")
         #expect(pdf.first { $0.target == .pages }?.missing == [.pages])
         let slides = planner().options(for: [file("deck.pptx")])
-        #expect(slides.allSatisfy { !$0.isAvailable })
-        #expect(slides.first { $0.target == .pdf }?.missing == [.libreOffice])
+        #expect(slides.first { $0.target == .pdf }?.note == "배치 근사")
+        #expect(slides.first { $0.target == .odp }?.missing == [.libreOffice])
         let video = planner().options(for: [file("clip.mkv")])
         #expect(video.allSatisfy { $0.missing == [.ffmpeg] })
     }

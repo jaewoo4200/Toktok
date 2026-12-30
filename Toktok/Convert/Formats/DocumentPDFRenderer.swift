@@ -195,17 +195,49 @@ enum DocumentPDFRenderer {
     /// 일반 텍스트 → 본문 글꼴(시스템 12pt, 줄 간격 3pt, 검은 글자)의 속성 문자열. 줄바꿈은 \n 으로 맞춘다.
     static func plainAttributedString(_ text: String) -> NSAttributedString {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        return NSAttributedString(string: normalized, attributes: bodyAttributes())
+        let result = NSMutableAttributedString(string: normalized, attributes: bodyAttributes())
+        // 표 하나 때문에 다른 문단까지 글꼴이 바뀌지 않게 빈 줄로 나뉜 덩이마다 본다. 머리줄과 합계처럼 떨어진 줄은 이웃한 덩이와 함께 센다.
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        let blocks = lines.split(whereSeparator: { $0.allSatisfy(\.isWhitespace) }), counts = blocks.map(alignedLineCount)
+        for (index, block) in blocks.enumerated() where counts[index] > 0 {
+            guard counts[max(index - 1, 0)...min(index + 1, counts.count - 1)].reduce(0, +) > 1, let first = block.first, let last = block.last else { continue }
+            let range = first.startIndex..<last.endIndex
+            result.replaceCharacters(in: NSRange(range, in: normalized), with: alignedAttributedString(String(normalized[range])))
+        }
+        return result
+    }
+
+    /// 빈칸이나 선 문자로 맞춘 줄의 수 (표, 상자 그림). 글자마다 너비가 다른 글꼴로 그리면 어긋난다. 둘이 넘으면 더 세지 않는다.
+    /// 한 줄만으로는 모른다: 서명란("성명    (인)")이나 가로줄일 수 있다. 두 칸씩 띄운 줄이 함께 있으면 표로 본다 (`ls -l`).
+    static func alignedLineCount(_ lines: some Sequence<Substring>) -> Int {
+        let count = { (pattern: Regex<Substring>) in lines.lazy.filter { $0.contains(pattern) }.prefix(2).reduce(0) { count, _ in count + 1 } }
+        let aligned = count(/\S {3,}\S|[\u{2500}-\u{257F}]{3}/)
+        guard aligned == 1 else { return aligned }
+        // 번호·글머리표·"이름표:" 바로 뒤와 문장 끝의 빈칸은 칸을 맞춘 것이 아니다
+        let isOnlyMark = count(/^\s*(?:[-*+•·○●□■▪◦※]|\(?\w{1,4}[.)]|[^\s:]+:) {3,}(?!.*\S {3,}\S)/) == 1
+        return max(isOnlyMark ? 0 : 1, count(/[^\s.?!] {2,}\S/) > 1 ? 2 : 0)
+    }
+
+    /// 너비가 같은 글꼴로. 한글·한자·가나는 로마자 두 칸이 되게 자간을 더한다.
+    private static func alignedAttributedString(_ text: String) -> NSAttributedString {
+        let latin = NSFont.monospacedSystemFont(ofSize: 9, weight: .regular), wide = NSFont.systemFont(ofSize: 11)
+        let width = { (character: String, font: NSFont) in NSAttributedString(string: character, attributes: [.font: font]).size().width }
+        let spacing = 2 * width("0", latin) - width("한", wide)
+        let result = NSMutableAttributedString(string: text, attributes: bodyAttributes(font: latin))
+        for match in text.matches(of: /[\u{1100}-\u{115F}\u{2E80}-\u{A4CF}\u{AC00}-\u{D7A3}\u{FF01}-\u{FF60}]+/) {
+            result.addAttributes([.font: wide, .kern: spacing], range: NSRange(match.range, in: text))
+        }
+        return result
     }
 
     /// 일반 텍스트 본문의 속성. 한글은 낱자가 아니라 어절 단위로 줄을 바꾼다 (hangulWordPriority).
-    static func bodyAttributes() -> [NSAttributedString.Key: Any] {
+    static func bodyAttributes(font: NSFont = .systemFont(ofSize: bodyFontSize)) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineBreakStrategy = [.standard, .hangulWordPriority]
         return [
-            .font: NSFont.systemFont(ofSize: bodyFontSize),
+            .font: font,
             .foregroundColor: NSColor.black,
             .paragraphStyle: paragraph,
         ]

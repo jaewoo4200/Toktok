@@ -5,7 +5,7 @@ import Foundation
 public enum MediaFamily: String, Sendable, Codable, CaseIterable, Hashable {
     case image
     case pdf
-    /// 텍스트 계열 문서 (TXT, RTF, DOCX, HTML, Markdown, EPUB, Pages …)
+    /// 텍스트 계열 문서 (TXT, RTF, DOCX, HTML, Markdown, EPUB, Pages, HWP …)
     case document
     /// 프레젠테이션 (PPTX, PPT, Keynote, ODP)
     case presentation
@@ -26,7 +26,7 @@ public enum FileFormat: String, Sendable, Codable, CaseIterable, Hashable {
     // 이미지 (svg 는 읽기만: NSImage 로 래스터화, cameraRaw 는 ImageIO 가 읽는 카메라 RAW 들)
     case heic, png, jpeg, webp, tiff, gif, bmp, avif, svg, cameraRaw
     // 문서
-    case pdf, docx, doc, rtf, rtfd, html, txt, markdown, odt, webarchive, epub, pages, textClipping
+    case pdf, docx, doc, rtf, rtfd, html, txt, markdown, odt, webarchive, epub, pages, textClipping, hwp, hwpx
     // 프레젠테이션
     case pptx, ppt, keynote, odp
     // 스프레드시트
@@ -44,7 +44,7 @@ public enum FileFormat: String, Sendable, Codable, CaseIterable, Hashable {
         switch self {
         case .heic, .png, .jpeg, .webp, .tiff, .gif, .bmp, .avif, .svg, .cameraRaw: return .image
         case .pdf: return .pdf
-        case .docx, .doc, .rtf, .rtfd, .html, .txt, .markdown, .odt, .webarchive, .epub, .pages, .textClipping: return .document
+        case .docx, .doc, .rtf, .rtfd, .html, .txt, .markdown, .odt, .webarchive, .epub, .pages, .textClipping, .hwp, .hwpx: return .document
         case .pptx, .ppt, .keynote, .odp: return .presentation
         case .xlsx, .xls, .ods, .numbers, .csv, .tsv: return .spreadsheet
         case .srt, .vtt: return .subtitle
@@ -109,6 +109,8 @@ public enum FileFormat: String, Sendable, Codable, CaseIterable, Hashable {
         case .epub: return "EPUB"
         case .pages: return "Pages"
         case .textClipping: return "텍스트 클리핑"
+        case .hwp: return "HWP"
+        case .hwpx: return "HWPX"
         case .pptx: return "PPTX"
         case .ppt: return "PPT"
         case .keynote: return "Keynote"

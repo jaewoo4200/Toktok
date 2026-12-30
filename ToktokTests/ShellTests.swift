@@ -105,6 +105,14 @@ struct ShellTests {
         _ = try? await task.value
     }
 
+    /// `sandbox-exec` 를 거쳐 띄운 도구의 오류에는 진짜 도구 이름을 적는다
+    @Test func errorsNameTheRealTool() async throws {
+        let late = await #expect(throws: ActionError.self) { try await Shell.run(URL(fileURLWithPath: "/bin/sleep"), ["5"], timeout: .milliseconds(200), tool: "rhwp") }
+        #expect(late?.localizedDescription.hasPrefix("rhwp ") == true)
+        let missing = await #expect(throws: ActionError.self) { try await Shell.run(URL(fileURLWithPath: "/없는/도구"), [], tool: "rhwp") }
+        #expect(missing?.localizedDescription.hasPrefix("rhwp ") == true)
+    }
+
     @Test func finishedProcessLeavesTheRegistry() async throws {
         let registry = ShellProcessRegistry()
         let result = try await Shell.$registry.withValue(registry) {

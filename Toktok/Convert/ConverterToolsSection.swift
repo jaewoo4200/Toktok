@@ -145,6 +145,7 @@ struct ConverterToolsSection: View {
         case .numbers: return "Numbers 문서 읽기·쓰기"
         case .keynote: return "Keynote·PPTX → PDF"
         case .unar: return "RAR·7z 풀기 대체"
+        case .rhwp: return "HWP·HWPX → PDF·DOCX·Markdown 등, HWP ↔ HWPX"
         default: return "내장"
         }
     }
@@ -157,6 +158,7 @@ struct ConverterToolsSection: View {
         case .numbers: return "/Applications/Numbers.app"
         case .keynote: return "/Applications/Keynote.app"
         case .imageMagick: return "/opt/homebrew/bin/magick"
+        case .rhwp: return "/usr/local/bin/rhwp"
         default: return "/opt/homebrew/bin/\(kind.rawValue.lowercased())"
         }
     }

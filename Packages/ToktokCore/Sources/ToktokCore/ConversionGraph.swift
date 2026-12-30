@@ -13,6 +13,8 @@ public enum ConverterKind: String, CaseIterable, Sendable, Hashable, Codable {
     case textutil
     /// 톡톡 내장 변환기 (CSV/TSV, SRT/VTT, Markdown↔HTML, EPUB, XLSX 읽기/쓰기, 문서 → PDF 렌더링, 텍스트 클리핑)
     case builtinText
+    /// WebKit 과 빠른 보기 (웹 문서, PPTX·PPT·XLS → PDF)
+    case webKit
     /// ditto·zip·tar·gzip (압축 형식 바꾸기)
     case archiver
     case ffmpeg
@@ -26,11 +28,13 @@ public enum ConverterKind: String, CaseIterable, Sendable, Hashable, Codable {
     case keynote
     /// The Unarchiver 명령행 (RAR, 7z 등 풀기)
     case unar
+    /// 한글 문서 읽기·쓰기 (HWP, HWPX)
+    case rhwp
 
     /// macOS 에 들어 있어 설치가 필요 없는지
     public var isBuiltin: Bool {
         switch self {
-        case .imageIO, .pdfKit, .avFoundation, .textutil, .builtinText, .archiver: return true
+        case .imageIO, .pdfKit, .avFoundation, .textutil, .builtinText, .webKit, .archiver: return true
         default: return false
         }
     }
@@ -42,6 +46,7 @@ public enum ConverterKind: String, CaseIterable, Sendable, Hashable, Codable {
         case .avFoundation: return "AVFoundation"
         case .textutil: return "textutil"
         case .builtinText: return "톡톡 내장"
+        case .webKit: return "WebKit·빠른 보기"
         case .archiver: return "ditto·tar"
         case .ffmpeg: return "ffmpeg"
         case .cwebp: return "cwebp"
@@ -52,13 +57,14 @@ public enum ConverterKind: String, CaseIterable, Sendable, Hashable, Codable {
         case .numbers: return "Numbers"
         case .keynote: return "Keynote"
         case .unar: return "unar"
+        case .rhwp: return "rhwp"
         }
     }
 
     /// 설치 안내 (터미널에 붙여 넣을 명령 또는 문장). 내장은 nil.
     public var installHint: String? {
         switch self {
-        case .imageIO, .pdfKit, .avFoundation, .textutil, .builtinText, .archiver: return nil
+        case .imageIO, .pdfKit, .avFoundation, .textutil, .builtinText, .webKit, .archiver: return nil
         case .ffmpeg: return "brew install ffmpeg"
         case .cwebp: return "brew install webp"
         case .imageMagick: return "brew install imagemagick"
@@ -68,6 +74,7 @@ public enum ConverterKind: String, CaseIterable, Sendable, Hashable, Codable {
         case .numbers: return "App Store 에서 Numbers 설치"
         case .keynote: return "App Store 에서 Keynote 설치"
         case .unar: return "brew install unar"
+        case .rhwp: return "github.com/edwardkim/rhwp/releases 에서 받아 /usr/local/bin 에 넣기"
         }
     }
 }
@@ -282,6 +289,8 @@ public struct ConversionPlanner: Sendable {
                 for edge in outgoing[here] ?? [] where allowed.contains(edge.converter) {
                     // 같은 형식을 두 번 지나지 않는다 (출발 형식 포함)
                     if edge.to == from || partial.steps.contains(where: { $0.to == edge.to }) { continue }
+                    // 슬라이드를 PDF 로 그렸다가 다시 PPTX 로 담으면 고칠 수 없는 그림이 된다: 원본이 PDF 일 때만
+                    if edge.from == .pdf, edge.to == .pptx, !partial.steps.isEmpty { continue }
                     let extended = ConversionRoute(steps: partial.steps + [edge])
                     if target == nil || edge.to == target {
                         found[edge.to, default: []].append(extended)
@@ -330,8 +339,6 @@ public enum ConversionCatalog {
     public static let allAudio: [FileFormat] = [.mp3, .m4a, .wav, .flac, .ogg, .opus, .aiff, .wma, .aac]
     /// textutil 이 읽고 쓰는 형식
     public static let textutilFormats: [FileFormat] = [.txt, .rtf, .rtfd, .html, .doc, .docx, .odt, .webarchive]
-    /// 톡톡 내장 렌더러(NSAttributedString → PDF)가 그리는 문서
-    public static let renderableDocuments: [FileFormat] = [.txt, .rtf, .rtfd, .html, .doc, .docx, .odt, .webarchive]
     public static let presentations: [FileFormat] = [.pptx, .ppt, .keynote, .odp]
     public static let spreadsheets: [FileFormat] = [.xlsx, .xls, .ods, .numbers, .csv, .tsv]
     /// 다시 묶을 수 있는 압축 형식
@@ -350,7 +357,9 @@ public enum ConversionCatalog {
         case .pdf:
             return [.docx, .pages, .pptx, .xlsx, .jpeg, .png, .epub, .txt, .markdown, .html, .rtf]
         case .document:
-            return [.docx, .pages, .odt, .rtf, .html, .markdown, .txt, .epub, .pdf]
+            let targets: [FileFormat] = [.docx, .pages, .odt, .rtf, .html, .markdown, .txt, .epub, .pdf]
+            // 한글 문서로 바꾸는 것은 한글 문서끼리만. 둘을 섞어 끌 때를 위해 자기 형식도 넣는다.
+            return [.hwp, .hwpx].contains(format) ? targets + [.hwpx, .hwp] : targets
         case .presentation:
             return [.pdf, .pptx, .keynote, .odp, .jpeg, .png]
         case .spreadsheet:
@@ -412,7 +421,14 @@ public enum ConversionCatalog {
                 + expand(converter, from: [.srt, .vtt], to: [.txt], cost: 5, note: "대사만")
                 + expand(converter, from: [.html], to: [.epub], cost: 10)
                 + expand(converter, from: [.epub], to: [.html], cost: 10)
-                + expand(converter, from: renderableDocuments, to: [.pdf], cost: 15, chainable: false)
+                // 내장 렌더러(NSAttributedString → PDF). 머리글·각주·가로 쪽을 담는 문서는 LibreOffice 가 먼저
+                + expand(converter, from: [.txt, .rtfd, .webarchive], to: [.pdf], cost: 10, chainable: false)
+                + expand(converter, from: [.html, .rtf, .doc, .docx, .odt], to: [.pdf], cost: 15, chainable: false)
+        case .webKit:
+            return expand(converter, from: [.html], to: [.pdf], cost: 8, chainable: false)
+                // 머리글·그라데이션·돌린 글자를 잃는다: LibreOffice 가 없을 때만
+                + expand(converter, from: [.pptx, .ppt], to: [.pdf], cost: 40, note: "배치 근사")
+                + expand(converter, from: [.xls], to: [.pdf], cost: 40, note: "배치 근사", chainable: false)
         case .archiver:
             return expand(converter, from: packableArchives, to: packableArchives, cost: 10)
                 + expand(converter, from: [.rar, .sevenZip], to: packableArchives, cost: 15)
@@ -432,7 +448,9 @@ public enum ConversionCatalog {
                 + expand(converter, from: [.ppt, .pptx, .odp], to: [.pdf], cost: 10)
                 + expand(converter, from: [.ppt, .pptx, .odp], to: [.pptx, .odp, .ppt], cost: 10)
                 + expand(converter, from: [.keynote], to: [.pdf, .pptx, .odp], cost: 25, note: "가져오기 근사")
-                + expand(converter, from: [.xls, .xlsx, .ods, .csv], to: [.pdf], cost: 12, chainable: false)
+                + expand(converter, from: [.xls, .xlsx, .ods], to: [.pdf], cost: 12, chainable: false)
+                // 010… 의 앞 0 과 천 단위 쉼표를 지운다: 값을 그대로 두는 내장 표(CSV → HTML → PDF)를 먼저
+                + expand(converter, from: [.csv], to: [.pdf], cost: 25, chainable: false)
                 + expand(converter, from: [.xls, .xlsx, .ods, .csv], to: [.xlsx, .ods, .xls, .csv], cost: 15)
                 + expand(converter, from: [.numbers], to: [.pdf, .xlsx, .ods, .csv], cost: 25, note: "가져오기 근사")
                 + expand(converter, from: [.pdf], to: [.docx, .odt], cost: 15, note: "레이아웃 근사")
@@ -448,6 +466,11 @@ public enum ConversionCatalog {
                 + expand(converter, from: [.pptx, .ppt], to: [.keynote], cost: 10)
         case .unar:
             return expand(converter, from: [.rar, .sevenZip, .zip, .tar, .tarGzip], to: packableArchives, cost: 25)
+        case .rhwp:
+            return expand(converter, from: [.hwp, .hwpx], to: [.pdf], cost: 10, chainable: false)
+                // 제목·문단·표·그림만: 글꼴·색·쪽 모양은 남지 않는다
+                + expand(converter, from: [.hwp, .hwpx], to: [.html], cost: 10, note: "서식 단순화")
+                + expand(converter, from: [.hwp, .hwpx], to: [.hwp, .hwpx], cost: 10)
         }
     }
 

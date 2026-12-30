@@ -613,6 +613,20 @@ struct ConversionTests {
         #expect(unique.lastPathComponent == "photo 2.png")
     }
 
+    /// 첫 변환기가 실패해 다른 것으로 바꿨으면, 메뉴에 없던 주의를 결과에 알린다. 실패한 쪽이 남긴 말은 버린다.
+    @Test func fallbackConvertersTellWhatTheyLose() async throws {
+        let (settings, cleanup) = makeSettings()
+        let directory = try makeDirectory()
+        defer { cleanup(); try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "발표.pptx")
+        try Data("슬라이드".utf8).write(to: url)
+        let backends = [StubBackend(kind: .libreOffice, note: "실패한 쪽의 말", fails: true), StubBackend(kind: .webKit, note: "그림 1개를 뺐습니다", fails: false)]
+        let action = FormatConvertAction(target: .pdf, converters: ConverterRegistry(settings: settings, backends: backends), settings: settings)
+        let result = try await perform(action, [url])
+        #expect(result.outputs.map(\.lastPathComponent) == ["발표.pdf"])
+        #expect(result.progress.notes == ["그림 1개를 뺐습니다", "발표: 배치 근사"])
+    }
+
     @Test func shellCancellationTerminatesProcess() async throws {
         let started = ContinuousClock.now
         let task = Task {
@@ -638,4 +652,26 @@ private final class LockedLines: @unchecked Sendable {
     private var storage: [String] = []
     var lines: [String] { lock.withLock { storage } }
     func append(_ line: String) { lock.withLock { storage.append(line) } }
+}
+
+@MainActor
+private final class StubBackend: ConverterBackend {
+    let kind: ConverterKind
+    private let note: String
+    private let fails: Bool
+
+    init(kind: ConverterKind, note: String, fails: Bool) {
+        self.kind = kind
+        self.note = note
+        self.fails = fails
+    }
+
+    func status() -> ConverterStatus { .builtin("시험") }
+
+    func convert(_ request: ConversionRequest) async throws -> [URL] {
+        ConversionNotes.add(note)
+        if fails { throw ActionError.failed("실패") }
+        try Data("결과".utf8).write(to: request.output)
+        return [request.output]
+    }
 }

@@ -59,7 +59,7 @@ final class TextutilBackend: ConverterBackend {
         }
     }
 
-    private static func textOnlyNote(_ count: Int) -> String { "그림 \(count)개는 넣지 못했습니다 (이 변환은 글만 옮깁니다)" }
+    static func textOnlyNote(_ count: Int) -> String { "그림 \(count)개는 넣지 못했습니다 (이 변환은 글만 옮깁니다)" }
 
     /// 문서 속 그림. 그림이 없거나 그림을 꺼낼 수 없는 형식이면 nil.
     private static func pictures(in request: ConversionRequest) async throws -> DocumentPictures.Preparation? {

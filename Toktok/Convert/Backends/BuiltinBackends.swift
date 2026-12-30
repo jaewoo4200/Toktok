@@ -64,6 +64,9 @@ final class BuiltinTextBackend: ConverterBackend {
             if let note = try await runDetached({ DocumentPictures.noteForWebPage(input) }) { ConversionNotes.add("\(base): \(note)") }
         case (.epub, .html):
             try await runDetached { try BackendSupport.writeText(try EPUBReader.read(at: input).html, to: output) }
+        case (_, .pdf) where DocumentPDFRenderer.sourceKind(for: input) == .plainText:
+            // 긴 글은 꾸미는 데만 몇 초가 걸린다: 통째로 메인 밖에서
+            try await runDetached { try DocumentPDFRenderer.render(DocumentPDFRenderer.plainAttributedString(DocumentPDFRenderer.readText(input)), to: output, title: base) }
         case (_, .pdf):
             // HTML·DOCX 가져오기는 메인 스레드에서만 된다. 그림 꺼내기와 그리기는 메인 밖에서.
             let work = try BackendSupport.makeWorkDirectory("document")
@@ -179,10 +182,7 @@ final class BuiltinTextBackend: ConverterBackend {
     }
 
     nonisolated static func escapeHTML(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
+        HTMLText.escaped(text)
     }
 
     nonisolated static func containsHangul(_ text: String) -> Bool {

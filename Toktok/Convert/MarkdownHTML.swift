@@ -1,4 +1,5 @@
 import Foundation
+import ToktokCore
 
 /// 작은 Markdown → HTML 렌더러 (문서 변환 F-31 용). textutil 이 Markdown 을 읽지 못하므로 HTML 로 먼저 바꾼다.
 ///
@@ -327,18 +328,7 @@ enum MarkdownHTML {
     }
 
     static func escape(_ text: String) -> String {
-        var out = ""
-        out.reserveCapacity(text.count)
-        for character in text {
-            switch character {
-            case "&": out += "&amp;"
-            case "<": out += "&lt;"
-            case ">": out += "&gt;"
-            case "\"": out += "&quot;"
-            default: out.append(character)
-            }
-        }
-        return out
+        HTMLText.escaped(text)
     }
 }
 

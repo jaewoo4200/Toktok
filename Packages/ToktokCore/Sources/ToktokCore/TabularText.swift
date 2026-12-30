@@ -148,7 +148,7 @@ public enum TabularText {
 
     /// 표 하나짜리 독립 HTML5 문서 (`<!doctype html>`, `<meta charset="utf-8">`, `<title>`, 작은 인라인 `<style>`).
     /// `headerRow` 면 첫 행을 `<thead>` 의 `<th>` 로 쓴다. 모든 글자는 & < > " ' 를 이스케이프하고,
-    /// 칸 안의 줄바꿈은 `white-space: pre-wrap` 으로 보이게 둔다. 들쭉날쭉한 행은 빈 칸으로 채운다.
+    /// 칸 안의 줄바꿈은 `white-space: pre-wrap` 으로 보이게 두고, 칸은 24em 까지 글에 맞춰 넓힌다. 들쭉날쭉한 행은 빈 칸으로 채운다.
     public static func htmlTable(_ rows: [[String]], title: String, headerRow: Bool = true) -> String {
         let table = rectangular(rows)
         var html = """
@@ -159,8 +159,9 @@ public enum TabularText {
         <title>\(escapeHTML(title))</title>
         <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-size: 14px; margin: 16px; }
-        table { border-collapse: collapse; }
-        th, td { border: 1px solid #c8c8c8; padding: 4px 8px; text-align: left; vertical-align: top; white-space: pre-wrap; }
+        table { border-collapse: collapse; width: max-content; }
+        tr { break-inside: avoid; }
+        th, td { border: 1px solid #c8c8c8; padding: 4px 8px; text-align: left; vertical-align: top; white-space: pre-wrap; max-width: 24em; overflow-wrap: anywhere; }
         th { background: #f2f2f2; font-weight: 600; }
         </style>
         </head>

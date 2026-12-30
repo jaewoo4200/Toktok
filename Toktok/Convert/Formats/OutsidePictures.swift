@@ -1,7 +1,7 @@
 import Foundation
 import ToktokCore
 
-/// 문서가 가리키는 문서 밖 그림의 수 (Core 의 `LinkedPictures`). LibreOffice 로 바꾸면 빠지므로 사용자에게 알린다 (`LibreOfficeSandbox`).
+/// 문서가 가리키는 문서 밖 그림의 수 (Core 의 `LinkedPictures`). LibreOffice 로 바꾸면 빠지므로 사용자에게 알린다 (`DocumentSandbox`).
 /// LibreOffice 는 확장자가 아니라 내용을 보고 문서를 열므로 여기서도 내용으로 가린다.
 enum OutsidePictures {
     private enum Content {

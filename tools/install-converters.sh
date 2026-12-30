@@ -10,6 +10,7 @@
 #   imagemagick  WebP·AVIF 저장 대체
 #   libreoffice  PPT·PPTX·XLS·ODS → PDF, PDF → DOCX·PPTX(레이아웃 근사), iWork 가져오기 (약 1GB)
 #   unar         bsdtar 가 못 푸는 RAR·7z 풀기
+# 한글 문서(HWP·HWPX)용 rhwp 는 Homebrew 에 없다: README 의 "한글 문서" 를 보고 직접 받는다.
 # Pages·Numbers·Keynote 는 App Store 에서 설치한다 (있으면 .pages/.numbers/.key 를 직접 읽고 쓴다).
 #
 # 사용: 터미널에서 직접 실행 (톡톡이 대신 실행하지 않는다)

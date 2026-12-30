@@ -18,6 +18,7 @@ enum Shell {
     /// 프로세스를 끝까지 돌리고 종료 코드와 표준 오류를 돌려준다. 표준 출력은 `onStdoutLine` 에 한 줄씩 넘긴다 (백그라운드 스레드에서 불린다).
     /// `environment` 는 기존 환경에 덧붙일 값, `stdoutFile` 을 주면 표준 출력을 그 파일에 그대로 쓴다 (gunzip -c 등. 이때 `onStdoutLine` 은 불리지 않는다).
     /// `timeout` 이 지나면 프로세스를 끝내고 오류를 던진다 (LibreOffice 처럼 가끔 멈추는 도구용).
+    /// `tool` 은 오류에 적을 이름. 다른 실행 파일(`sandbox-exec`)을 거쳐 띄울 때 준다.
     static func run(
         _ executable: URL,
         _ args: [String],
@@ -25,14 +26,16 @@ enum Shell {
         environment: [String: String] = [:],
         stdoutFile: URL? = nil,
         timeout: Duration? = nil,
+        tool: String? = nil,
         onStdoutLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> (status: Int32, stderr: String) {
+        let tool = tool ?? executable.lastPathComponent
         guard let timeout else {
-            return try await runOnce(executable, args, currentDirectory: currentDirectory, environment: environment, stdoutFile: stdoutFile, onStdoutLine: onStdoutLine)
+            return try await runOnce(executable, args, currentDirectory: currentDirectory, environment: environment, stdoutFile: stdoutFile, tool: tool, onStdoutLine: onStdoutLine)
         }
         return try await withThrowingTaskGroup(of: (status: Int32, stderr: String)?.self) { group in
             group.addTask {
-                try await runOnce(executable, args, currentDirectory: currentDirectory, environment: environment, stdoutFile: stdoutFile, onStdoutLine: onStdoutLine)
+                try await runOnce(executable, args, currentDirectory: currentDirectory, environment: environment, stdoutFile: stdoutFile, tool: tool, onStdoutLine: onStdoutLine)
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
@@ -40,7 +43,7 @@ enum Shell {
             }
             defer { group.cancelAll() }
             guard let first = try await group.next(), let result = first else {
-                throw ActionError.failed("\(executable.lastPathComponent) 가 응답하지 않아 멈췄습니다")
+                throw ActionError.failed("\(tool) 가 응답하지 않아 멈췄습니다")
             }
             return result
         }
@@ -52,6 +55,7 @@ enum Shell {
         currentDirectory: URL?,
         environment: [String: String],
         stdoutFile: URL?,
+        tool: String,
         onStdoutLine: (@Sendable (String) -> Void)?
     ) async throws -> (status: Int32, stderr: String) {
         try Task.checkCancellation()
@@ -90,7 +94,7 @@ enum Shell {
                     try process.run()
                 } catch {
                     process.terminationHandler = nil
-                    continuation.resume(throwing: ActionError.failed("\(executable.lastPathComponent) 를 실행할 수 없습니다: \(error.localizedDescription)"))
+                    continuation.resume(throwing: ActionError.failed("\(tool) 를 실행할 수 없습니다: \(error.localizedDescription)"))
                     return
                 }
                 registry.add(process)

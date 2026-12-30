@@ -101,7 +101,7 @@ zsh tools/install.sh                       # Release 빌드 → /Applications/To
 | XcodeGen | `brew install xcodegen` (`project.yml` → `Toktok.xcodeproj`, xcodeproj 는 git 에 없다) |
 | 서명 | Apple Development 인증서 (Xcode 에 Apple ID 로그인). 팀 ID 는 git 이 추적하지 않는 `Local.xcconfig` 에 적는다: `cp Local.xcconfig.example Local.xcconfig` 후 `DEVELOPMENT_TEAM` 채우기. 없으면 서명 단계에서 실패한다 |
 | 권한 | 손쉬운 사용(더블 탭·붙여넣기·드래그 휠), 파일 및 폴더, 연락처. 아래 "처음 실행할 때" |
-| 선택 도구 | ffmpeg, pandoc, LibreOffice 등 변환 도구 (`zsh tools/install-converters.sh --dry-run` 으로 설치 명령 확인) |
+| 선택 도구 | ffmpeg, pandoc, LibreOffice 등 변환 도구 (`zsh tools/install-converters.sh --dry-run` 으로 설치 명령 확인), 한글 문서용 rhwp ([설치 방법](#한글-문서-hwphwpx)) |
 
 ## 지금 되는 것 (v0.4.0 + Alfred 기본 기능)
 
@@ -309,16 +309,19 @@ Alfred 는 지우지 않고 호출 키와 자동 실행만 내려놓는다. 언�
 |---|---|---|
 | JPG·PNG·HEIC·TIFF·AVIF·BMP·GIF, WebP·RAW·SVG(읽기만) | JPG PNG HEIC TIFF AVIF BMP, PDF (ImageIO, SVG 는 NSImage 로 래스터화·PDF 는 벡터) | WebP (cwebp, 없으면 ImageMagick) · GIF → MP4/WebM/MOV (ffmpeg) |
 | PDF | JPG PNG (쪽마다, PDFKit. 기본 300 DPI) · TXT MD HTML RTF\* DOCX\* (텍스트만, PDFKit→textutil) · PPTX\* (쪽을 그림으로) · XLSX\* (텍스트 줄을 칸으로) · EPUB\* | DOCX·PPTX 레이아웃 근사 (LibreOffice, 있으면 먼저) · PAGES (Pages) |
-| DOCX·DOC·ODT·RTF·RTFD·TXT·HTML·웹 아카이브 | 서로 (textutil) · Markdown (→HTML→MD 내장) · EPUB (내장 EPUB 작성기) · PDF (내장 렌더러, A4) | PAGES (Pages) · pandoc 이 있으면 MD/EPUB/DOCX 를 pandoc 으로, LibreOffice 가 있으면 PDF 를 LibreOffice 로 |
+| DOCX·DOC·ODT·RTF·RTFD·TXT·HTML·웹 아카이브 | 서로 (textutil) · Markdown (→HTML→MD 내장) · EPUB (내장 EPUB 작성기) · PDF (A4. HTML 은 WebKit, 나머지는 내장 렌더러) | PAGES (Pages) · pandoc 이 있으면 MD/EPUB/DOCX 를 pandoc 으로, LibreOffice 가 있으면 DOCX·DOC·ODT·RTF → PDF 를 LibreOffice 로 |
 | Markdown | HTML (내장) · DOCX ODT RTF (HTML 을 거쳐 textutil) · TXT · EPUB · PDF | PAGES (Pages) · DOCX/ODT/EPUB 고품질 (pandoc) |
 | EPUB | HTML MD (내장 EPUB 읽기) · DOCX ODT RTF TXT · PDF | PAGES (Pages) · pandoc |
 | 텍스트 클리핑 | TXT RTF HTML (내장) · DOCX ODT MD EPUB PDF | PAGES (Pages) |
 | Pages | — | DOCX RTF TXT EPUB PDF (+ODT HTML MD) (Pages) · PDF/DOCX (LibreOffice 가져오기 근사) |
-| PPTX·PPT·ODP | — | PDF, PPTX·ODP·PPT, JPG·PNG 쪽마다 (LibreOffice) · Keynote (Keynote) |
+| HWP·HWPX | — | PDF, HWP↔HWPX, DOCX·ODT·RTF·TXT·HTML·Markdown·EPUB\* (제목·문단·표·그림만, HTML 을 거친다) (rhwp) · PAGES (rhwp + Pages) |
+| PPTX·PPT | PDF\*, JPG·PNG 쪽마다\* (macOS 빠른 보기 + WebKit, 배치 근사) | PDF·JPG·PNG 를 더 정확히, PPTX·ODP·PPT 서로 (LibreOffice, 있으면 먼저) · Keynote (Keynote) |
+| ODP | — | PDF, PPTX·PPT, JPG·PNG 쪽마다 (LibreOffice) · Keynote (Keynote) |
 | Keynote | — | PDF PPTX JPG PNG (Keynote) · ODP (LibreOffice) |
-| XLSX | CSV TSV (시트마다\*), HTML, PDF (내장 XLSX 읽기·표 렌더링) | ODS (LibreOffice) · Numbers (Numbers) |
-| CSV·TSV | XLSX (내장 XLSX 작성기), CSV↔TSV, HTML, PDF | ODS (LibreOffice) · Numbers (Numbers) |
-| XLS·ODS | — | XLSX ODS CSV TSV PDF HTML (LibreOffice) · Numbers (Numbers) |
+| XLSX | CSV TSV (시트마다\*), HTML, PDF (내장 XLSX 읽기·표 렌더링) | ODS, PDF 를 서식까지 (LibreOffice) · Numbers (Numbers) |
+| CSV·TSV | XLSX (내장 XLSX 작성기), CSV↔TSV, HTML, PDF (값을 적힌 그대로) | ODS (LibreOffice) · Numbers (Numbers) |
+| XLS | PDF\* (macOS 빠른 보기 + WebKit, 시트마다) | XLSX ODS CSV TSV HTML, PDF 를 더 정확히 (LibreOffice) · Numbers (Numbers) |
+| ODS | — | XLSX CSV TSV PDF HTML (LibreOffice) · Numbers (Numbers) |
 | Numbers | — | XLSX CSV TSV PDF HTML (Numbers) · ODS (LibreOffice) |
 | SRT·VTT | SRT↔VTT, TXT\* (대사만) (내장) | — |
 | MP4·MOV·M4V | MP4 MOV (AVFoundation, 패스스루 → 재인코딩) · M4A WAV FLAC AIFF (AVFoundation·afconvert) | MKV WebM AVI WMV GIF, MP3 OGG Opus WMA (ffmpeg) |
@@ -342,8 +345,19 @@ Alfred 는 지우지 않고 호출 키와 자동 실행만 내려놓는다. 언�
 | LibreOffice | 오피스 문서·슬라이드·표 → PDF·서로, PDF → DOCX·PPTX (headless `soffice --convert-to`) | `brew install --cask libreoffice` |
 | Pages·Numbers·Keynote | iWork 문서 읽기·쓰기 (AppleScript 내보내기, 처음 쓸 때 자동화 권한 창) | App Store |
 | unar | RAR·7z 풀기 대체 | `brew install unar` |
+| rhwp | 한글 문서(HWP·HWPX) → PDF·다른 문서, HWP↔HWPX | 직접 받기 ([아래](#한글-문서-hwphwpx)) |
 
-실측 (2026-10-22, 이 Mac): ffmpeg 9.0.2 · cwebp · pandoc 3.12.1 · ImageMagick 7.1.2 · unar 1.10.7 · LibreOffice 26.8.1 를 깐 상태에서 앱 테스트가 건너뜀 없이 모두 통과하고, Finder 에서 띄운 앱(PATH 없음)에서도 휠로 PDF → PPTX(LibreOffice), CSV → ODS(LibreOffice), Markdown → DOCX·EPUB(pandoc) 변환을 확인했다. LibreOffice 는 변환마다 따로 만든 프로필로 떠서 한 번에 1~2초 걸린다. Pages·Numbers·Keynote 경로는 앱이 없어 실측하지 못했다.
+실측 (2026-10-22, 이 Mac): ffmpeg 9.0.2 · cwebp · pandoc 3.12.1 · ImageMagick 7.1.2 · unar 1.10.7 · LibreOffice 26.8.1 를 깐 상태에서 앱 테스트가 건너뜀 없이 모두 통과하고, Finder 에서 띄운 앱(PATH 없음)에서도 휠로 PDF → PPTX(LibreOffice), CSV → ODS(LibreOffice), Markdown → DOCX·EPUB(pandoc) 변환을 확인했다. LibreOffice 는 변환마다 따로 만든 프로필로 떠서 한 번에 1~2초 걸린다. 이 Mac 의 글꼴 목록을 넘겨 한글이 보이게 하고, 맑은 고딕·함초롬바탕처럼 없는 글꼴은 Apple SD Gothic Neo·나눔명조 같은 비슷한 글꼴로 바꾼다. Pages·Numbers·Keynote 경로는 앱이 없어 실측하지 못했다.
+
+### 한글 문서 (HWP·HWPX)
+
+한글 문서는 오픈소스 [rhwp](https://github.com/edwardkim/rhwp)(MIT)가 읽는다. 톡톡에는 들어 있지 않고 Homebrew 에도 없어서 직접 받아 둔다.
+
+1. [rhwp 릴리즈](https://github.com/edwardkim/rhwp/releases)에서 `rhwp-…-macos-aarch64.tar.gz` 를 받아 푼다 (v0.9.3 으로 확인).
+2. 안에 든 `rhwp` 파일을 `/usr/local/bin` 이나 `/opt/homebrew/bin` 에 둔다. 다른 곳에 두면 설정 창 > 드래그 휠 > **변환 도구** 에 경로를 적는다.
+3. 브라우저로 받은 파일은 macOS 가 막을 수 있다. 출처를 확인했다면 `xattr -d com.apple.quarantine /usr/local/bin/rhwp` 로 푼다.
+
+PDF 는 쪽 모양대로 그린다. 문서의 글꼴이 이 Mac 에 없으면 비슷한 글꼴로 바꾸므로 줄이 바뀌는 자리가 한글과 다를 수 있다. DOCX·Markdown 같은 다른 형식에는 제목·문단·목록·표·그림·각주만 옮기고 글꼴·색·쪽 모양은 옮기지 않는다. "제1조", "가." 같은 자동 번호는 쪽에 그려지는 모습에서 읽어 글자로 넣는다. 옮기지 못한 그림·차트·번호·그림 설명이 있거나, 한글에서는 보이지 않는 숨은 설명이 본문에 들어간 것 같으면 결과에 알린다. HWP↔HWPX 는 결과를 다시 읽어 원본과 견주고, 다른 데가 있으면 알린다. 비밀번호가 걸린 문서와 배포용 HWPX 는 열지 못하고, 일부를 읽지 못한 문서는 바꾸지 않고 알린다. PDF·DOCX 를 한글 문서로 바꾸지는 못한다. rhwp 는 고른 문서만 읽고 인터넷에 나가지 못하게 가둬서 돌린다.
 
 PDF → JPG·PNG 해상도는 설정 창 > 드래그 휠 에서 72·144·300·600 DPI 가운데 고른다. 도면처럼 아주 큰 쪽은 그 쪽만 해상도를 낮추고 결과 안내에 알린다.
 
@@ -443,11 +457,11 @@ tools/             개발·설치 스크립트 (install.sh, install-converters.s
 - Markdown·HTML 등을 pandoc 으로 바꿀 때는 원본과 같은 폴더(하위 폴더 포함)의 그림·소리·영상만 결과에 넣는다. 다른 폴더나 숨김 폴더의 파일과 100MB 를 넘는 파일은 빼고 안내한다. 넣으려면 원본 옆으로 옮긴다.
 - 인터넷에서 받아 격리 표시가 있는 압축 파일을 풀면 나온 파일에도 격리 표시를 붙인다. 이때 TAR·7z·RAR 에 담긴 Finder 태그 같은 메타데이터는 되살리지 않는다.
 - PDF 메타데이터 지우기를 해도 PDF 를 만든 프로그램 표시와 만든·고친 날짜는 macOS 가 저장하면서 새로 넣는다.
-- 변환 품질 제한: PDF → DOCX/TXT/MD/HTML/EPUB 은 내장으로는 글자만 옮긴다 (그림·표 배치 없음, LibreOffice 가 있으면 레이아웃을 근사). PDF → PPTX 는 내장으로는 쪽을 그림으로 넣고 쪽 글자를 발표자 노트에 둔다 (LibreOffice 는 편집 가능한 글자). PDF → XLSX 는 글자 줄을 넓은 공백 기준으로 칸에 나눈다. XLSX → CSV 는 서식·수식 없이 값만, 시트가 여럿이면 시트마다 파일. 문서 → PDF 내장 렌더러는 A4, NSAttributedString 이 읽는 서식까지 (머리글·각주는 없음). DOCX·ODT·RTF 의 그림은 크기·자르기·뒤집기·90° 회전대로 넣되, 떠 있는 그림은 그 자리의 글 사이에 놓는다. 표의 행은 쪽 끝에 걸리면 통째로 다음 쪽으로 가고, 한 쪽보다 긴 행과 여러 행에 걸친 칸은 줄 사이에서 나뉜다. 문서 밖을 가리키는 그림, 차트, WMF·EMF, 무늬로 깐 그림, 그림으로 채운 ODT 도형과 구버전 `.doc` 의 그림은 넣지 못하고 결과에 알린다 (`.doc` 은 PNG·JPEG 만 알아본다).
+- 변환 품질 제한: PDF → DOCX/TXT/MD/HTML/EPUB 은 내장으로는 글자만 옮긴다 (그림·표 배치 없음, LibreOffice 가 있으면 레이아웃을 근사). PDF → PPTX 는 내장으로는 쪽을 그림으로 넣고 쪽 글자를 발표자 노트에 둔다 (LibreOffice 는 편집 가능한 글자). PDF → XLSX 는 글자 줄을 넓은 공백 기준으로 칸에 나눈다. XLSX → CSV 는 서식·수식 없이 값만, 시트가 여럿이면 시트마다 파일. HTML(Markdown·EPUB·CSV 도 HTML 을 거친다) → PDF 는 WebKit 이 Safari 처럼 A4 에 그린다. 스크립트는 돌리지 않고, 넓은 표는 용지를 눕히거나 줄여 넣으며, 불러오지 못한 그림은 결과에 알린다. 화면 아래에 붙어 다니는 상자는 글을 가리지 않게 문서 끝에 놓는다 (글이 한 쪽을 넘지 않으면 그 쪽 아래). 다른 파일을 여는 틀은 화면에 보이는 만큼만 그리고, 속성에 글을 적어 둔 틀(`srcdoc`)은 비어 있다. PPTX·PPT·XLS → PDF 는 LibreOffice 가 없으면 macOS 빠른 보기가 만든 모습을 그린다: 머리글, 그라데이션, 돌린 글자는 빠질 수 있고 빠른 보기가 읽지 못하는 파일은 바꾸지 못한다. 나머지 문서 → PDF 내장 렌더러는 A4, NSAttributedString 이 읽는 서식까지 (머리글·각주는 없음). DOCX·ODT·RTF 의 그림은 크기·자르기·뒤집기·90° 회전대로 넣되, 떠 있는 그림은 그 자리의 글 사이에 놓는다. 표의 행은 쪽 끝에 걸리면 통째로 다음 쪽으로 가고, 한 쪽보다 긴 행과 여러 행에 걸친 칸은 줄 사이에서 나뉜다. 문서 밖을 가리키는 그림, 차트, WMF·EMF, 무늬로 깐 그림, 그림으로 채운 ODT 도형과 구버전 `.doc` 의 그림은 넣지 못하고 결과에 알린다 (`.doc` 은 PNG·JPEG 만 알아본다).
 - 문서끼리 textutil 로 바꿀 때도 DOCX·ODT·RTF·RTFD·웹 아카이브의 그림을 제자리에 넣는다. PNG·JPEG 은 파일 그대로 옮기고, 자르거나 돌린 그림과 다른 형식은 보이는 모양대로 PNG(사진은 JPEG)로 굳힌다. HTML 은 그림까지 한 파일에 담는다. 표 칸이나 쪽보다 넓은 그림은 줄인다. 다음 그림은 넣지 못하고 결과에 알린다: 위에 적은 것들, HTML 을 다른 문서로 바꿀 때, Markdown 이나 (pandoc 없이) EPUB 으로 바꿀 때, RTFD·웹 아카이브를 PAGES 로 바꿀 때(pandoc 이 없으면 ODT 도).
-- 내장으로 안 되는 것: MP3·OGG·Opus·WMA 쓰기(macOS 에 인코더 없음), MKV·WebM·AVI·WMV 읽기, WebP 쓰기(ImageIO 는 읽기만), PPT/PPTX/Keynote/ODP·XLS/ODS/Numbers·Pages 읽기(공개 API 없음) — 각각 ffmpeg, cwebp, LibreOffice 또는 iWork 앱이 있으면 된다. iWork 앱은 AppleScript 로 쓰므로 처음 쓸 때 자동화 권한 창이 뜨고, 톡톡이 띄운 앱만 변환 뒤 다시 끈다.
+- 내장으로 안 되는 것: MP3·OGG·Opus·WMA 쓰기(macOS 에 인코더 없음), MKV·WebM·AVI·WMV 읽기, WebP 쓰기(ImageIO 는 읽기만), Keynote/ODP·ODS/Numbers·Pages 읽기와 PPT/PPTX·XLS 를 PDF·그림 말고 다른 문서로 바꾸기(공개 API 없음) — 각각 ffmpeg, cwebp, LibreOffice 또는 iWork 앱이 있으면 된다. iWork 앱은 AppleScript 로 쓰므로 처음 쓸 때 자동화 권한 창이 뜨고, 톡톡이 띄운 앱만 변환 뒤 다시 끈다.
 - iWork 변환의 한계 (실제 앱으로 확인하지 못했다): 톡톡이 띄운 앱에서 문서를 아직 열지 않고 있으면(템플릿을 고르는 중 등) 2.5초 뒤 앱이 종료된다. 원래 떠 있던 앱이 답하지 않는 상태에서 변환이 취소되면 임시 사본 창이 남을 수 있다.
-- HWP 등 Tangerine 목록 밖의 형식은 다루지 않는다.
+- 한글 문서(HWP·HWPX)는 rhwp 가 있어야 바꾼다. rhwp 가 만든 문서로만 확인했고, 한글로 저장한 문서로는 아직 확인하지 못했다.
 
 ## 라이선스
 
